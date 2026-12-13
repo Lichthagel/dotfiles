@@ -16,6 +16,7 @@ configuration and setup live in [`src/modules/`](../src/modules/).
 | `atuin` | Linux, Windows | No | [Atuin](modules/atuin.md) |
 | `oh-my-posh` | Linux, Windows | No | [Oh My Posh](modules/oh-my-posh.md) |
 | `opencode` | Linux, Windows | No | [OpenCode](modules/opencode.md) |
+| `mpv` | Linux, Windows | No | [mpv](modules/mpv.md) |
 
 Atuin setup decrypts its embedded credentials in memory and uses non-interactive
 login input; see [Atuin](modules/atuin.md) for secret handling details.

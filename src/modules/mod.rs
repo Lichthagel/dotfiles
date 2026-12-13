@@ -3,6 +3,7 @@ pub mod bash;
 pub mod brew;
 pub mod git;
 pub mod mise;
+pub mod mpv;
 pub mod oh_my_posh;
 pub mod opencode;
 pub mod powershell;

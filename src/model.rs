@@ -62,6 +62,8 @@ impl fmt::Debug for EmbeddedSecretBundle {
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub enum Target {
     Home(&'static str),
+    XdgConfig(&'static str),
+    RoamingAppData(&'static str),
     ProfileFile,
     ProfileSibling(&'static str),
 }

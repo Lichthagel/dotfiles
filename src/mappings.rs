@@ -1,11 +1,12 @@
 use std::fs;
 use std::io::ErrorKind;
+use std::io::Write;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 
 use crate::error::{InstallError, Result};
 use crate::model::{Platform, Target};
-use crate::platform::{FileApplyResult, PlatformOps, TimestampProvider};
+use crate::platform::{FileApplyResult, FileChange, PlatformOps, TimestampProvider};
 use crate::registry::{MappingBehavior, MappingSpec, ModuleSpec};
 
 pub fn resolve_target(ops: &dyn PlatformOps, target: Target) -> Result<PathBuf> {
@@ -38,11 +39,39 @@ pub fn apply_mapping(
     let target = resolve_target(ops, mapping.target)?;
     match mapping.behavior {
         MappingBehavior::Replace => ops.ensure_file_with_timestamp(&target, bytes, timestamp),
+        MappingBehavior::CreateIfMissing => create_if_missing(target, bytes),
         MappingBehavior::ManagedSection { start, end } => {
             let merged = merge_managed_section(&target, bytes, start, end)?;
             ops.ensure_file_with_timestamp(&target, &merged, timestamp)
         }
     }
+}
+
+fn create_if_missing(target: PathBuf, bytes: &[u8]) -> Result<FileApplyResult> {
+    match fs::symlink_metadata(&target) {
+        Ok(_) => {
+            return Ok(FileApplyResult {
+                target,
+                change: FileChange::Unchanged,
+            })
+        }
+        Err(error) if error.kind() == ErrorKind::NotFound => {}
+        Err(error) => return Err(error.into()),
+    }
+
+    let parent = target.parent().ok_or_else(|| {
+        InstallError::Mapping(format!("target has no parent: {}", target.display()))
+    })?;
+    fs::create_dir_all(parent)?;
+    let mut staged = tempfile::NamedTempFile::new_in(parent)?;
+    staged.write_all(bytes)?;
+    staged.as_file().sync_all()?;
+    let change = match staged.persist_noclobber(&target) {
+        Ok(_) => FileChange::Content { backup: None },
+        Err(error) if error.error.kind() == ErrorKind::AlreadyExists => FileChange::Unchanged,
+        Err(error) => return Err(error.error.into()),
+    };
+    Ok(FileApplyResult { target, change })
 }
 
 fn merge_managed_section(

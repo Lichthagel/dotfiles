@@ -1,0 +1,4 @@
+# This file is copied to local.conf on first install. Edit local.conf for this machine.
+# bluray-device=/dev/sr0
+# bluray-device=F:
+# screenshot-directory=~/Pictures/Screenshots

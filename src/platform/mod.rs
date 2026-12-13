@@ -170,6 +170,14 @@ pub trait PlatformOps {
 pub(crate) fn resolve_target_in_context(context: &PathContext, target: Target) -> Result<PathBuf> {
     match target {
         Target::Home(relative) => join_relative(&context.home, relative),
+        Target::XdgConfig(relative) => {
+            let root = config_root("XDG_CONFIG_HOME", context.home.join(".config"));
+            join_relative(&root, relative)
+        }
+        Target::RoamingAppData(relative) => {
+            let root = config_root("APPDATA", context.home.join("AppData/Roaming"));
+            join_relative(&root, relative)
+        }
         Target::ProfileFile => context
             .profile
             .clone()
@@ -188,6 +196,13 @@ pub(crate) fn resolve_target_in_context(context: &PathContext, target: Target) -
             join_relative(parent, relative)
         }
     }
+}
+
+fn config_root(variable: &str, fallback: PathBuf) -> PathBuf {
+    std::env::var_os(variable)
+        .map(PathBuf::from)
+        .filter(|path| path.is_absolute())
+        .unwrap_or(fallback)
 }
 
 fn join_relative(root: &Path, relative: &str) -> Result<PathBuf> {

@@ -105,14 +105,6 @@ pub fn configure_opencode(context: &SetupContext<'_>) -> Result<()> {
     let stage_dir = tempfile::tempdir_in(&config_dir).map_err(|error| {
         InstallError::Setup(format!("create OpenCode staging directory: {error}"))
     })?;
-    let staged_config = stage_dir.path().join(config_filename(context.platform));
-    fs::write(&staged_config, &config_bytes)?;
-    JsoncDocument::parse(
-        std::str::from_utf8(&fs::read(&staged_config)?).map_err(|error| {
-            InstallError::Setup(format!("staged OpenCode config is not UTF-8: {error}"))
-        })?,
-    )?;
-
     let mut staged_credentials = Vec::new();
     if configure_providers {
         let values = context
@@ -134,20 +126,37 @@ pub fn configure_opencode(context: &SetupContext<'_>) -> Result<()> {
 
     let staged_themes = stage_themes(stage_dir.path(), &themes)?;
 
-    context
-        .platform
-        .ensure_file(&config_file, &fs::read(&staged_config)?)?;
-    for (filename, bytes) in staged_credentials {
-        context
-            .platform
-            .ensure_private_file(&config_dir.join(filename), &bytes)?;
+    let mut approve_config = true;
+    if let Some(review) = context.file_review {
+        approve_config = review.approve(&config_file, &config_bytes, true)?;
+        if approve_config {
+            for (filename, bytes) in &staged_credentials {
+                if !review.approve(&config_dir.join(filename), bytes, true)? {
+                    approve_config = false;
+                    break;
+                }
+            }
+        }
+    }
+    // Keep provider configuration and its credential files together if review is declined.
+    if approve_config {
+        for (filename, bytes) in staged_credentials {
+            context
+                .platform
+                .ensure_private_file(&config_dir.join(filename), &bytes)?;
+        }
+        context.platform.ensure_file(&config_file, &config_bytes)?;
     }
     let themes_dir = config_dir.join("themes");
     fs::create_dir_all(&themes_dir)?;
     for (filename, bytes) in staged_themes {
-        context
-            .platform
-            .ensure_file(&themes_dir.join(filename), &bytes)?;
+        let target = themes_dir.join(filename);
+        if let Some(review) = context.file_review {
+            if !review.approve(&target, &bytes, false)? {
+                continue;
+            }
+        }
+        context.platform.ensure_file(&target, &bytes)?;
     }
     Ok(())
 }

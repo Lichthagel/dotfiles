@@ -2,11 +2,83 @@ mod support;
 
 use std::fs;
 
+use dotfiles::cli::{TerminalIo, TerminalKey};
 use dotfiles::error::InstallError;
+use dotfiles::file_review::FileReview;
 use dotfiles::model::Platform;
 use dotfiles::modules::opencode::{configure_opencode, SUPERPOWERS_PLUGIN};
 use dotfiles::setup::http::MAX_THEME_FILE_BYTES;
+use dotfiles::setup::SetupContext;
 use support::opencode::{config_path_is_private, OpenCodeFixture};
+
+#[test]
+fn declining_a_credential_replacement_preserves_linked_config_and_hides_secrets() {
+    #[derive(Default)]
+    struct ReviewTerminal {
+        lines: Vec<String>,
+    }
+
+    impl TerminalIo for ReviewTerminal {
+        fn is_interactive(&self) -> bool {
+            true
+        }
+
+        fn read_key(&mut self) -> dotfiles::error::Result<TerminalKey> {
+            match self
+                .lines
+                .iter()
+                .filter(|line| *line == "Replace this file? [y/N]")
+                .count()
+            {
+                1 => Ok(TerminalKey::Char('y')),
+                2 => Ok(TerminalKey::Enter),
+                _ => panic!("unexpected review prompt"),
+            }
+        }
+
+        fn clear(&mut self) -> dotfiles::error::Result<()> {
+            Ok(())
+        }
+
+        fn write_line(&mut self, line: &str) -> dotfiles::error::Result<()> {
+            self.lines.push(line.to_owned());
+            Ok(())
+        }
+    }
+
+    let fixture = OpenCodeFixture::with_jsonc_and_existing_plugin();
+    let _config_home =
+        support::ScopedXdgConfigHome::new(fixture.config_dir().parent().expect("config home"));
+    let config = br#"{"unrelated":"old-config-secret"}"#;
+    fs::write(fixture.config_file(), config).unwrap();
+    let credential = fixture.config_dir().join("openrouter-api-key");
+    fs::write(&credential, b"old-credential-secret").unwrap();
+    let mut terminal = ReviewTerminal::default();
+    configure_opencode(&SetupContext {
+        file_review: Some(&FileReview::new(&mut terminal)),
+        ..fixture.context()
+    })
+    .unwrap();
+
+    assert_eq!(fs::read(fixture.config_file()).unwrap(), config);
+    assert_eq!(fs::read(credential).unwrap(), b"old-credential-secret");
+    assert!(fixture.themes_dir().join("catppuccin-frappe.json").exists());
+    assert_eq!(
+        terminal
+            .lines
+            .iter()
+            .filter(|line| line.starts_with("Diff hidden"))
+            .count(),
+        2
+    );
+    for secret in [
+        "old-config-secret",
+        "old-credential-secret",
+        "openrouter-test-secret",
+    ] {
+        assert!(!terminal.lines.iter().any(|line| line.contains(secret)));
+    }
+}
 
 #[test]
 fn opencode_is_idempotent_and_does_not_write_secret_values_to_config() {

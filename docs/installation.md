@@ -13,8 +13,8 @@ cargo run -- --modules git,powershell,mise --yes
 ```
 
 `--apps` is a compatibility alias for `--modules`. `--yes` accepts the package
-plan and installation order without prompting; it does not authorize additional
-modules. Unattended setup still requires explicit module selection. Use `--list`
+plan, installation order, and configuration replacements without prompting.
+Unattended setup still requires explicit module selection. Use `--list`
 to list modules supported by the current binary.
 
 Each module declares packages as a `Package` with a stable `id`, an optional
@@ -61,9 +61,15 @@ not satisfy this gate.
 Bash, Zsh, and PowerShell profile mappings replace only the section between
 their border comments. If a profile has no managed section, the installer
 appends one while preserving existing contents; malformed or unmatched borders
-stop the update without changing the file. Content-changing replacements are
-backed up; identical regular files are left untouched and do not create new
-backups. Module-local embedded assets are installed as regular files. Private
+stop the update without changing the file. Before changing an existing file,
+the installer displays a unified diff and asks `Replace this file? [y/N]`.
+Press `y` to approve, or press Enter or `n` to keep the file and continue.
+For files that can contain credentials, including the main OpenCode config,
+the installer shows the path and hides the diff. Declining an OpenCode
+provider file skips the linked configuration and credentials together.
+New and identical files do not prompt. Approved replacements are backed up;
+`--yes` approves them automatically and is required for unattended installs.
+Module-local embedded assets are installed as regular files. Private
 credential files with matching content have their permissions checked and
 repaired in place if needed. See the [README](../README.md) for package-manager
 priority and credential setup.

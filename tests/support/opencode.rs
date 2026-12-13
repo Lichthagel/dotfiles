@@ -213,6 +213,7 @@ impl OpenCodeFixture {
             runner: &NoopRunner,
             http: &self.http,
             secrets: self.secrets.as_ref(),
+            file_review: None,
         }
     }
 

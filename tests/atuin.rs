@@ -59,6 +59,7 @@ fn logged_in_atuin_skips_secret_login() {
         runner: &runner,
         http: &http,
         secrets: None,
+        file_review: None,
     };
 
     setup_atuin(&context).unwrap();
@@ -82,6 +83,7 @@ fn repeated_atuin_setup_logs_in_once_then_skips_without_secrets() {
         runner: &runner,
         http: &http,
         secrets: Some(&secrets),
+        file_review: None,
     };
     setup_atuin(&context).unwrap();
 
@@ -91,6 +93,7 @@ fn repeated_atuin_setup_logs_in_once_then_skips_without_secrets() {
         runner: &runner,
         http: &http,
         secrets: None,
+        file_review: None,
     };
     setup_atuin(&logged_in_context).unwrap();
 

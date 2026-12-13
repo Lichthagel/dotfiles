@@ -1,6 +1,7 @@
 pub mod cli;
 pub mod engine;
 pub mod error;
+pub mod file_review;
 pub mod mappings;
 pub mod model;
 pub mod modules;

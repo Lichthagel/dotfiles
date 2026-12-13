@@ -2,7 +2,8 @@ use crate::cli::{
     confirm_installation_order, select_packages, InstallRequest, PackageSelection, TerminalIo,
 };
 use crate::error::{InstallError, Result};
-use crate::mappings::apply_module_mappings;
+use crate::file_review::{FileReview, ReplacementReview};
+use crate::mappings::apply_reviewed_module_mappings;
 use crate::model::Platform;
 use crate::packages::{
     build_package_plan_with_providers, install_package, CommandRunner, ManagerAdapter,
@@ -350,21 +351,26 @@ pub fn install_with_registry(
             }
             _ => None,
         };
+        let review = (!request.yes).then(|| FileReview::new(context.terminal));
         let setup_context = SetupContext {
             platform: context.platform,
             runner: context.runner,
             http: context.http,
             secrets: secret_scope.as_ref().map(|scope| scope.values()),
+            file_review: review
+                .as_ref()
+                .map(|review| review as &dyn ReplacementReview),
         };
         if let Some(setup) = module.setup {
             setup(&setup_context)
                 .map_err(|error| InstallError::Setup(format!("{}: {error}", module.id)))?;
         }
-        let backups = apply_module_mappings(
+        let backups = apply_reviewed_module_mappings(
             context.platform,
             module,
             &mapping_modules,
             context.timestamp,
+            review.as_ref(),
         )
         .map_err(|error| InstallError::Mapping(format!("{}: {error}", module.id)))?;
         state.record(module.id).map_err(|error| {

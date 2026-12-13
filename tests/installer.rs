@@ -181,6 +181,11 @@ fn git_installs_before_mapping() {
 
     assert_eq!(runner.package_log(), ["git"]);
     assert_eq!(runner.refresh_count(), 1);
+    assert!(!fixture
+        .terminal
+        .lines()
+        .iter()
+        .any(|line| line.contains("Replace this file?")));
     assert_eq!(
         fs::read(
             fixture
@@ -196,6 +201,71 @@ fn git_installs_before_mapping() {
         fs::read(fixture.target(".gitconfig")).unwrap(),
         include_bytes!("../modules/git/gitconfig")
     );
+}
+
+#[test]
+fn configuration_diff_requires_approval_and_unchanged_files_skip_review() {
+    let runner = FakeRunner::available(["git"]);
+    let fixture = InstallFixture::new(Platform::Linux);
+    let target = fixture.target(".gitconfig");
+    let backup = fixture
+        .ops
+        .context()
+        .backup_root
+        .join("fixed-timestamp/.gitconfig");
+    fs::write(&target, b"old configuration\n").unwrap();
+
+    for (answer, approved) in [
+        (Some(TerminalKey::Enter), false),
+        (Some(TerminalKey::Char('y')), true),
+        (None, false),
+    ] {
+        let mut terminal = SelectionTerminal::new([TerminalKey::Enter].into_iter().chain(answer));
+        install(
+            InstallRequest::explicit(["git"], false, Platform::Linux),
+            InstallContext {
+                platform: &fixture.ops,
+                runner: &runner,
+                http: &fixture.http,
+                terminal: &mut terminal,
+                timestamp: &fixture.timestamp,
+            },
+        )
+        .unwrap();
+        assert!(terminal
+            .lines
+            .iter()
+            .any(|line| line == "completed module: git"));
+        assert!(terminal.keys.is_empty());
+        if answer.is_some() {
+            let diff = terminal
+                .lines
+                .iter()
+                .position(|line| line == "-old configuration")
+                .unwrap();
+            let prompt = terminal
+                .lines
+                .iter()
+                .position(|line| line == "Replace this file? [y/N]")
+                .unwrap();
+            assert!(diff < prompt);
+        } else {
+            assert!(!terminal
+                .lines
+                .iter()
+                .any(|line| line.contains("Replace this file?")));
+        }
+        if approved || answer.is_none() {
+            assert_eq!(
+                fs::read(&target).unwrap(),
+                include_bytes!("../modules/git/gitconfig")
+            );
+            assert_eq!(fs::read(&backup).unwrap(), b"old configuration\n");
+        } else {
+            assert_eq!(fs::read(&target).unwrap(), b"old configuration\n");
+            assert!(!backup.exists());
+        }
+    }
 }
 
 #[test]

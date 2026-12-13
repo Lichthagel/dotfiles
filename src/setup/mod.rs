@@ -3,6 +3,7 @@ pub mod jsonc;
 pub mod providers;
 
 use crate::error::Result;
+use crate::file_review::ReplacementReview;
 use crate::packages::CommandRunner;
 use crate::platform::PlatformOps;
 use crate::secrets::{SecretMode, SecretValues};
@@ -14,6 +15,7 @@ pub struct SetupContext<'a> {
     pub runner: &'a dyn CommandRunner,
     pub http: &'a dyn HttpClient,
     pub secrets: Option<&'a SecretValues>,
+    pub file_review: Option<&'a dyn ReplacementReview>,
 }
 
 pub struct SetupProbeContext<'a> {

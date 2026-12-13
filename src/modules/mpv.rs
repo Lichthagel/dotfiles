@@ -26,10 +26,6 @@ const MPV_PACKAGES: &[Package] = &[Package {
             manager: PackageManager::Winget,
             name: "shinchiro.mpv",
         },
-        PackageSource {
-            manager: PackageManager::Scoop,
-            name: "mpv",
-        },
     ],
 }];
 

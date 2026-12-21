@@ -1,6 +1,10 @@
 use std::collections::BTreeMap;
 use std::env;
 use std::io::{self, IsTerminal};
+#[cfg(unix)]
+use std::os::fd::AsFd;
+#[cfg(windows)]
+use std::os::windows::io::AsHandle;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
@@ -47,14 +51,22 @@ impl CommandRunner for SystemCommandRunner {
     }
 
     fn run_interactive(&self, program: &str, args: &[String]) -> Result<i32> {
-        if !io::stdin().is_terminal() || !io::stdout().is_terminal() || !io::stderr().is_terminal()
-        {
+        if !io::stdin().is_terminal() || !io::stdout().is_terminal() {
             return Err(InstallError::Setup(format!(
                 "{program} requires a terminal for interactive setup"
             )));
         }
-        let status = Command::new(program)
-            .args(args)
+        let mut command = Command::new(program);
+        command.args(args);
+        if !io::stderr().is_terminal() {
+            // Some commands write their interactive prompts to stderr.
+            #[cfg(unix)]
+            let terminal = io::stdout().as_fd().try_clone_to_owned();
+            #[cfg(windows)]
+            let terminal = io::stdout().as_handle().try_clone_to_owned();
+            command.stderr(Stdio::from(terminal.map_err(InstallError::Io)?));
+        }
+        let status = command
             .status()
             .map_err(|error| InstallError::Setup(format!("could not run {program}: {error}")))?;
         Ok(status.code().unwrap_or(1))

@@ -1,5 +1,6 @@
 use std::collections::BTreeMap;
 use std::env;
+use std::io::{self, IsTerminal};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
@@ -29,6 +30,12 @@ pub trait CommandRunner {
         env: &[(String, String)],
         stdin: Option<&[u8]>,
     ) -> Result<CommandOutput>;
+
+    fn run_interactive(&self, program: &str, _args: &[String]) -> Result<i32> {
+        Err(InstallError::Setup(format!(
+            "{program} requires a terminal for interactive setup"
+        )))
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -37,6 +44,20 @@ pub struct SystemCommandRunner;
 impl CommandRunner for SystemCommandRunner {
     fn available(&self, program: &str) -> bool {
         find_in_path(program)
+    }
+
+    fn run_interactive(&self, program: &str, args: &[String]) -> Result<i32> {
+        if !io::stdin().is_terminal() || !io::stdout().is_terminal() || !io::stderr().is_terminal()
+        {
+            return Err(InstallError::Setup(format!(
+                "{program} requires a terminal for interactive setup"
+            )));
+        }
+        let status = Command::new(program)
+            .args(args)
+            .status()
+            .map_err(|error| InstallError::Setup(format!("could not run {program}: {error}")))?;
+        Ok(status.code().unwrap_or(1))
     }
 
     fn run(

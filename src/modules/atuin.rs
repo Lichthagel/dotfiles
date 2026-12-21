@@ -110,20 +110,43 @@ pub fn atuin_is_logged_in(runner: &dyn CommandRunner) -> Result<bool> {
 
 pub fn secret_request(probe: &SetupProbeContext<'_>) -> Result<Option<SecretMode>> {
     if atuin_is_logged_in(probe.runner)? {
-        Ok(None)
-    } else {
-        Ok(Some(SecretMode::Required))
+        return Ok(None);
     }
+    let output = probe
+        .runner
+        .run("atuin", &["--version".into()], &[], None)?;
+    let version = std::str::from_utf8(&output.stdout)
+        .ok()
+        .and_then(|text| text.strip_prefix("atuin "))
+        .and_then(|text| text.split_whitespace().next());
+    let Some((major, minor)) = version.filter(|_| output.status == 0).and_then(|version| {
+        let (major, rest) = version.split_once('.')?;
+        let (minor, _) = rest.split_once('.')?;
+        Some((major.parse::<u32>().ok()?, minor.parse::<u32>().ok()?))
+    }) else {
+        return Err(InstallError::Setup(
+            "could not determine Atuin version".into(),
+        ));
+    };
+    // Atuin 18.24 added both stdin password input and the key environment variable.
+    Ok(((major, minor) >= (18, 24)).then_some(SecretMode::Required))
 }
 
 pub fn setup_atuin(context: &SetupContext<'_>) -> Result<()> {
     if atuin_is_logged_in(context.runner)? {
         return Ok(());
     }
-    let secrets = context
-        .secrets
-        .ok_or_else(|| InstallError::Secret("Atuin secrets are required for login".into()))?;
-    login_atuin(context.runner, secrets, secrets.get("ATUIN_SYNC_ADDRESS"))
+    if let Some(secrets) = context.secrets {
+        return login_atuin(context.runner, secrets, secrets.get("ATUIN_SYNC_ADDRESS"));
+    }
+    let status = context.runner.run_interactive("atuin", &["login".into()])
+        .map_err(|error| InstallError::Setup(format!(
+            "Atuin interactive login could not run: {error}. Run `atuin login` in a terminal, then rerun setup."
+        )))?;
+    if status != 0 || !atuin_is_logged_in(context.runner)? {
+        return Err(InstallError::Setup("Atuin interactive login failed".into()));
+    }
+    Ok(())
 }
 
 pub fn login_atuin(
@@ -162,7 +185,11 @@ pub fn login_atuin(
         Some(&stdin),
     )?;
     if output.status != 0 {
-        return Err(InstallError::Setup("Atuin login failed".into()));
+        return Err(InstallError::Setup(
+            "Atuin login failed. Run `atuin login` interactively against your sync server, \
+             then rerun setup."
+                .into(),
+        ));
     }
     Ok(())
 }

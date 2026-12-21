@@ -284,10 +284,25 @@ impl CommandRunner for FakeRunner {
                 stderr: b"fake command failure".to_vec(),
             });
         }
+        if program == "atuin" && args == ["--version"] {
+            return Ok(CommandOutput {
+                status: 0,
+                stdout: b"atuin 18.12.1 (NO_GIT)\n".to_vec(),
+                stderr: Vec::new(),
+            });
+        }
         Ok(CommandOutput {
             status: 0,
             stdout: Vec::new(),
             stderr: Vec::new(),
         })
+    }
+
+    fn run_interactive(&self, program: &str, args: &[String]) -> dotfiles::error::Result<i32> {
+        let output = self.run(program, args, &[], None)?;
+        if program == "atuin" && args == ["login"] && output.status == 0 {
+            self.set_atuin_logged_in(true);
+        }
+        Ok(output.status)
     }
 }

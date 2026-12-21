@@ -181,6 +181,11 @@ fn git_installs_before_mapping() {
 
     assert_eq!(runner.package_log(), ["git"]);
     assert_eq!(runner.refresh_count(), 1);
+    assert!(!fixture
+        .terminal
+        .lines()
+        .iter()
+        .any(|line| line.contains("Replace this file?")));
     assert_eq!(
         fs::read(
             fixture
@@ -196,6 +201,130 @@ fn git_installs_before_mapping() {
         fs::read(fixture.target(".gitconfig")).unwrap(),
         include_bytes!("../modules/git/gitconfig")
     );
+}
+
+#[test]
+fn credential_safe_review_distinguishes_declined_marked_and_approved_changes() {
+    let runner = FakeRunner::available(["git"]);
+    let fixture = InstallFixture::new(Platform::Linux);
+    let target = fixture.target(".gitconfig");
+    let backup = fixture
+        .ops
+        .context()
+        .backup_root
+        .join("fixed-timestamp/.gitconfig");
+    let original = b"[http]\nextraHeader = Authorization: Bearer fake-test-secret\n";
+    fs::write(&target, original).unwrap();
+
+    for (answer, approved) in [
+        (Some(TerminalKey::Enter), false),
+        (Some(TerminalKey::Char('m')), false),
+        (Some(TerminalKey::Char('y')), true),
+        (None, false),
+    ] {
+        let mut terminal = SelectionTerminal::new([TerminalKey::Enter].into_iter().chain(answer));
+        install(
+            InstallRequest::explicit(["git"], false, Platform::Linux),
+            InstallContext {
+                platform: &fixture.ops,
+                runner: &runner,
+                http: &fixture.http,
+                terminal: &mut terminal,
+                timestamp: &fixture.timestamp,
+            },
+        )
+        .unwrap();
+        let declined = answer == Some(TerminalKey::Enter);
+        assert_eq!(
+            ModuleState::load(&fixture.ops.state_path().unwrap())
+                .unwrap()
+                .contains("git"),
+            !declined
+        );
+        let status = if declined {
+            "partially applied module: git"
+        } else {
+            "completed module: git"
+        };
+        assert!(terminal.lines.iter().any(|line| line == status));
+        assert!(terminal.keys.is_empty());
+        if answer.is_some() {
+            let diff = terminal
+                .lines
+                .iter()
+                .position(|line| line.starts_with("Diff hidden"))
+                .unwrap();
+            let prompt = terminal
+                .lines
+                .iter()
+                .position(|line| line.starts_with("Replace this file? [y/N/m]"))
+                .unwrap();
+            assert!(diff < prompt);
+            assert!(!terminal
+                .lines
+                .iter()
+                .any(|line| line.contains("fake-test-secret")));
+        } else {
+            assert!(!terminal
+                .lines
+                .iter()
+                .any(|line| line.contains("Replace this file?")));
+        }
+        if approved || answer.is_none() {
+            assert_eq!(
+                fs::read(&target).unwrap(),
+                include_bytes!("../modules/git/gitconfig")
+            );
+            assert_eq!(fs::read(&backup).unwrap(), original);
+        } else {
+            assert_eq!(fs::read(&target).unwrap(), original);
+            assert!(!backup.exists());
+        }
+    }
+}
+
+#[test]
+fn marking_a_shell_profile_as_applied_enables_shell_integration() {
+    for (answer, applied) in [
+        (TerminalKey::Char('n'), false),
+        (TerminalKey::Char('m'), true),
+    ] {
+        let runner = FakeRunner::available(["mise"]);
+        let mut fixture = InstallFixture::new(Platform::Linux);
+        let profile = fixture.target(".bashrc");
+        fs::write(&profile, b"custom profile\n").unwrap();
+        let mut terminal = SelectionTerminal::new([TerminalKey::Enter, answer]);
+        install(
+            InstallRequest::explicit(["bash", "mise"], false, Platform::Linux),
+            InstallContext {
+                platform: &fixture.ops,
+                runner: &runner,
+                http: &fixture.http,
+                terminal: &mut terminal,
+                timestamp: &fixture.timestamp,
+            },
+        )
+        .unwrap();
+        assert!(terminal
+            .lines
+            .iter()
+            .any(|line| line.starts_with("+++ proposed")));
+        assert_eq!(fs::read(&profile).unwrap(), b"custom profile\n");
+        let activation = fixture.target(".config/bashrc.d/10-mise.bash");
+        assert_eq!(activation.exists(), applied);
+        assert_eq!(
+            ModuleState::load(&fixture.ops.state_path().unwrap())
+                .unwrap()
+                .contains("bash"),
+            applied
+        );
+        install(
+            InstallRequest::explicit(["mise"], true, Platform::Linux),
+            test_context(&mut fixture, &runner),
+        )
+        .unwrap();
+        assert_eq!(activation.exists(), applied);
+    }
 }
 
 #[test]

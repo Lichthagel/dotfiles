@@ -53,7 +53,7 @@ cargo run -- --modules git,powershell --yes
 - `--modules git,bash` selects modules without prompting.
 - `--apps git,bash` is a compatibility alias for `--modules`.
 - `--yes` selects the highest-priority available package manager and accepts
-  the complete package plan and installation order without prompting.
+  the package plan, installation order, and configuration replacements without prompting.
 - `--list` lists modules supported by the current binary.
 - `--help` prints usage.
 
@@ -63,11 +63,13 @@ to approve that selection; toggle modules with Space. Provider modules such as
 `brew` and `scoop` start unchecked and are never added implicitly. Already
 available package managers can be used without selecting their provider module.
 Installing or configuring a missing manager requires selecting its module.
-`--yes` skips package and installation-order confirmation, but it does not
-approve additional modules. The checklist marks previously applied modules
+The installer shows a diff and asks before replacing changed configuration
+files unless you pass `--yes`. Choose `m` to keep an existing file and mark
+its change as applied. The checklist marks previously applied modules
 using a local state file, but that status does not change defaults or
-prevent explicitly selected modules from running again. See [applied module state](docs/modules.md#applied-module-state) for paths
-and behavior.
+prevent explicitly selected modules from running again. See
+[applied module state](docs/installation.md#applied-module-state) for paths and
+behavior.
 
 A package is skipped when its explicitly declared `command` is already in
 `PATH`, so a tool installed outside the package manager is not reinstalled and

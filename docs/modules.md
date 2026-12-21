@@ -21,4 +21,5 @@ Atuin setup decrypts its embedded credentials in memory and uses non-interactive
 login input; see [Atuin](modules/atuin.md) for secret handling details.
 
 See [Installation](installation.md) for module selection, package planning,
-shell integration requirements, and applied-module state.
+configuration diffs, replacement approval and marking changes as applied, shell
+integration requirements, and applied-module state.

@@ -2,11 +2,141 @@ mod support;
 
 use std::fs;
 
+use dotfiles::cli::{TerminalIo, TerminalKey};
 use dotfiles::error::InstallError;
+use dotfiles::file_review::FileReview;
 use dotfiles::model::Platform;
 use dotfiles::modules::opencode::{configure_opencode, SUPERPOWERS_PLUGIN};
 use dotfiles::setup::http::MAX_THEME_FILE_BYTES;
+use dotfiles::setup::SetupContext;
 use support::opencode::{config_path_is_private, OpenCodeFixture};
+
+#[test]
+fn skipping_or_marking_a_credential_preserves_linked_config_and_hides_secrets() {
+    struct ReviewTerminal {
+        lines: Vec<String>,
+        answer: TerminalKey,
+    }
+
+    impl TerminalIo for ReviewTerminal {
+        fn is_interactive(&self) -> bool {
+            true
+        }
+
+        fn read_key(&mut self) -> dotfiles::error::Result<TerminalKey> {
+            match self
+                .lines
+                .iter()
+                .filter(|line| line.starts_with("Replace this file? [y/N/m]"))
+                .count()
+            {
+                1 => Ok(TerminalKey::Char('y')),
+                2 => Ok(self.answer),
+                _ => panic!("unexpected review prompt"),
+            }
+        }
+
+        fn clear(&mut self) -> dotfiles::error::Result<()> {
+            Ok(())
+        }
+
+        fn write_line(&mut self, line: &str) -> dotfiles::error::Result<()> {
+            self.lines.push(line.to_owned());
+            Ok(())
+        }
+    }
+
+    for answer in [TerminalKey::Enter, TerminalKey::Char('m')] {
+        let fixture = OpenCodeFixture::with_jsonc_and_existing_plugin();
+        let _config_home =
+            support::ScopedXdgConfigHome::new(fixture.config_dir().parent().expect("config home"));
+        let config = br#"{"unrelated":"old-config-secret"}"#;
+        fs::write(fixture.config_file(), config).unwrap();
+        let credential = fixture.config_dir().join("openrouter-api-key");
+        fs::write(&credential, b"old-credential-secret").unwrap();
+        let mut terminal = ReviewTerminal {
+            lines: Vec::new(),
+            answer,
+        };
+        let review = FileReview::new(&mut terminal);
+        configure_opencode(&SetupContext {
+            file_review: Some(&review),
+            ..fixture.context()
+        })
+        .unwrap();
+        assert_eq!(review.declined(), answer == TerminalKey::Enter);
+
+        assert_eq!(fs::read(fixture.config_file()).unwrap(), config);
+        assert_eq!(fs::read(credential).unwrap(), b"old-credential-secret");
+        assert!(fixture.themes_dir().join("catppuccin-frappe.json").exists());
+        assert_eq!(
+            terminal
+                .lines
+                .iter()
+                .filter(|line| line.starts_with("Diff hidden"))
+                .count(),
+            2
+        );
+        for secret in [
+            "old-config-secret",
+            "old-credential-secret",
+            "openrouter-test-secret",
+        ] {
+            assert!(!terminal.lines.iter().any(|line| line.contains(secret)));
+        }
+    }
+}
+
+#[test]
+fn changing_an_approved_config_during_credential_review_prevents_group_writes() {
+    struct EditingTerminal {
+        config: std::path::PathBuf,
+        prompts: usize,
+    }
+
+    impl TerminalIo for EditingTerminal {
+        fn is_interactive(&self) -> bool {
+            true
+        }
+
+        fn read_key(&mut self) -> dotfiles::error::Result<TerminalKey> {
+            self.prompts += 1;
+            if self.prompts == 2 {
+                fs::write(&self.config, b"{}")?;
+            }
+            Ok(TerminalKey::Char('y'))
+        }
+
+        fn clear(&mut self) -> dotfiles::error::Result<()> {
+            Ok(())
+        }
+
+        fn write_line(&mut self, _line: &str) -> dotfiles::error::Result<()> {
+            Ok(())
+        }
+    }
+
+    let fixture = OpenCodeFixture::with_jsonc_and_existing_plugin();
+    let _config_home =
+        support::ScopedXdgConfigHome::new(fixture.config_dir().parent().expect("config home"));
+    let credential = fixture.config_dir().join("openrouter-api-key");
+    fs::write(&credential, b"old credential").unwrap();
+    let mut terminal = EditingTerminal {
+        config: fixture.config_file(),
+        prompts: 0,
+    };
+    let error = configure_opencode(&SetupContext {
+        file_review: Some(&FileReview::new(&mut terminal)),
+        ..fixture.context()
+    })
+    .unwrap_err();
+    assert!(error
+        .to_string()
+        .contains("configuration changed during review"));
+    assert_eq!(fs::read(fixture.config_file()).unwrap(), b"{}");
+    assert_eq!(fs::read(credential).unwrap(), b"old credential");
+    assert!(!fixture.config_dir().join("azure-api-key").exists());
+}
 
 #[test]
 fn opencode_is_idempotent_and_does_not_write_secret_values_to_config() {

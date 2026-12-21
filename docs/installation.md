@@ -13,8 +13,8 @@ cargo run -- --modules git,powershell,mise --yes
 ```
 
 `--apps` is a compatibility alias for `--modules`. `--yes` accepts the package
-plan and installation order without prompting; it does not authorize additional
-modules. Unattended setup still requires explicit module selection. Use `--list`
+plan, installation order, and configuration replacements without prompting.
+Unattended setup still requires explicit module selection. Use `--list`
 to list modules supported by the current binary.
 
 Each module declares packages as a `Package` with a stable `id`, an optional
@@ -51,19 +51,26 @@ available or supplied by a selected module, select a provider module to install
 one (for example, `brew` for Homebrew); otherwise installation stops with the
 provider IDs to select. `--yes` does not bypass this requirement.
 
-Shell integration requires the corresponding shell module to be selected in
+Shell integration requires the corresponding shell module to be applied in
 this run or recorded as previously applied: `bash` or `zsh` on Linux, and
 `powershell` on Windows. These requirements gate integration files rather than
-implicitly selecting or rerunning shell modules. If the shell module is neither
-selected nor recorded, its integration is skipped. Existing shell files alone do
+implicitly selecting or rerunning shell modules. Existing shell files alone do
 not satisfy this gate.
 
 Bash, Zsh, and PowerShell profile mappings replace only the section between
 their border comments. If a profile has no managed section, the installer
 appends one while preserving existing contents; malformed or unmatched borders
-stop the update without changing the file. Content-changing replacements are
-backed up; identical regular files are left untouched and do not create new
-backups. Module-local embedded assets are installed as regular files. Private
+stop the update without changing the file. Before changing an existing file,
+the installer displays a unified diff and asks `Replace this file? [y/N/m]`.
+Press `y` to approve, Enter or `n` to keep the file and decline the change,
+or `m` to keep the file and count the change as applied.
+For files that can contain credentials, including Git configuration and the
+main OpenCode config, the installer shows the path and hides the diff.
+Declining or marking an OpenCode provider file as applied skips replacement
+of the linked configuration and credentials together.
+New and identical files do not prompt. Approved replacements are backed up;
+`--yes` approves them automatically and is required for unattended installs.
+Module-local embedded assets are installed as regular files. Private
 credential files with matching content have their permissions checked and
 repaired in place if needed. See the [README](../README.md) for package-manager
 priority and credential setup.
@@ -71,9 +78,11 @@ priority and credential setup.
 ## Applied Module State
 
 After each module's setup and file mappings succeed, the installer records its
-ID in a local JSON file. Completed modules remain recorded if a later module
-fails. The interactive checklist labels these modules as `previously applied`,
-but that status does not change default selections or prevent explicitly
+ID in a local JSON file. A newly selected module with any declined changes is
+not recorded as applied. Changes explicitly marked as applied count toward
+completion without replacing or backing up the files. Completed modules remain
+recorded if a later module fails. The interactive checklist labels these modules
+as `previously applied`, but that status does not change default selections or prevent explicitly
 selected modules from running again. Discovering or using a manager does not
 mark its provider module as previously applied: only successful module setup
 and mappings do that. Previously applied modules also satisfy mapping
@@ -98,7 +107,7 @@ The state file lives beside the backup directory:
 installer versions, or outdated checks. Entries mean the module was previously
 applied, not that its packages or files are still present. Modules are recorded
 even when package installation is intentionally skipped, as long as setup and
-mappings succeed. Existing entries are retained on failed reruns.
+mappings succeed. Existing entries are retained on declined or failed reruns.
 
 State updates use atomic replacement. An OS-managed lock on the adjacent
 `state.lock` file prevents concurrent installations from overwriting state and

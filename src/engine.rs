@@ -2,7 +2,8 @@ use crate::cli::{
     confirm_installation_order, select_packages, InstallRequest, PackageSelection, TerminalIo,
 };
 use crate::error::{InstallError, Result};
-use crate::mappings::apply_module_mappings;
+use crate::file_review::{FileReview, ReplacementReview};
+use crate::mappings::apply_reviewed_module_mappings;
 use crate::model::Platform;
 use crate::packages::{
     build_package_plan_with_providers, install_package, CommandRunner, ManagerAdapter,
@@ -251,13 +252,9 @@ pub fn install_with_registry(
         confirm_installation_order(&order, context.terminal)?;
     }
     // Applied modules satisfy mapping gates without joining the installation plan.
-    let mapping_modules = modules
+    let mut mapping_modules = modules
         .iter()
-        .filter(|module| {
-            module.supports(request.platform)
-                && (state.contains(module.id)
-                    || resolved.iter().any(|selected| selected.id == module.id))
-        })
+        .filter(|module| module.supports(request.platform) && state.contains(module.id))
         .map(|module| module.id.to_owned())
         .collect::<Vec<_>>();
     let deferred_packages = package_plan
@@ -350,29 +347,40 @@ pub fn install_with_registry(
             }
             _ => None,
         };
+        let review = (!request.yes).then(|| FileReview::new(context.terminal));
         let setup_context = SetupContext {
             platform: context.platform,
             runner: context.runner,
             http: context.http,
             secrets: secret_scope.as_ref().map(|scope| scope.values()),
+            file_review: review
+                .as_ref()
+                .map(|review| review as &dyn ReplacementReview),
         };
         if let Some(setup) = module.setup {
             setup(&setup_context)
                 .map_err(|error| InstallError::Setup(format!("{}: {error}", module.id)))?;
         }
-        let backups = apply_module_mappings(
+        let backups = apply_reviewed_module_mappings(
             context.platform,
             module,
             &mapping_modules,
             context.timestamp,
+            review.as_ref(),
         )
         .map_err(|error| InstallError::Mapping(format!("{}: {error}", module.id)))?;
-        state.record(module.id).map_err(|error| {
-            InstallError::State(format!(
-                "could not record completed module {}: {error}",
-                module.id
-            ))
-        })?;
+        let declined = review.as_ref().is_some_and(FileReview::declined);
+        if !declined {
+            state.record(module.id).map_err(|error| {
+                InstallError::State(format!(
+                    "could not record completed module {}: {error}",
+                    module.id
+                ))
+            })?;
+            if !mapping_modules.iter().any(|id| id == module.id) {
+                mapping_modules.push(module.id.to_owned());
+            }
+        }
         for applied in backups {
             match applied.change {
                 FileChange::Content { backup } => {
@@ -395,9 +403,14 @@ pub fn install_with_registry(
                     .write_line(&format!("secured: {}", applied.target.display()))?,
             }
         }
+        let status = if declined {
+            "partially applied module"
+        } else {
+            "completed module"
+        };
         context
             .terminal
-            .write_line(&format!("completed module: {}", module.id))?;
+            .write_line(&format!("{status}: {}", module.id))?;
     }
     Ok(InstallOutcome::Completed)
 }

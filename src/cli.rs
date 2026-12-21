@@ -219,7 +219,10 @@ fn write_styled_menu_text(output: &mut dyn Write, line: &str, style: MenuStyle) 
 pub struct Cli {
     #[arg(long = "modules", visible_alias = "apps", value_name = "a,b,c")]
     pub modules: Option<String>,
-    #[arg(long)]
+    #[arg(
+        long,
+        help = "Approve installation and configuration replacements without confirmation"
+    )]
     pub yes: bool,
     #[arg(long)]
     pub list: bool,

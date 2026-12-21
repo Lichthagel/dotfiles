@@ -4,6 +4,7 @@ use std::ops::Range;
 use std::path::{Path, PathBuf};
 
 use crate::error::{InstallError, Result};
+use crate::file_review::{FileReview, ReplacementReview, ReviewDecision};
 use crate::model::{Platform, Target};
 use crate::platform::{FileApplyResult, PlatformOps, TimestampProvider};
 use crate::registry::{MappingBehavior, MappingSpec, ModuleSpec};
@@ -22,6 +23,19 @@ pub fn apply_mapping(
     bytes: &[u8],
     timestamp: &dyn TimestampProvider,
 ) -> Result<FileApplyResult> {
+    Ok(
+        apply_reviewed_mapping(ops, mapping, bytes, timestamp, None)?
+            .expect("a mapping without review cannot be declined"),
+    )
+}
+
+fn apply_reviewed_mapping(
+    ops: &dyn PlatformOps,
+    mapping: &MappingSpec,
+    bytes: &[u8],
+    timestamp: &dyn TimestampProvider,
+    review: Option<&FileReview<'_>>,
+) -> Result<Option<FileApplyResult>> {
     if ops.platform() != mapping.platform {
         return Err(InstallError::Mapping(format!(
             "mapping targets {:?}, but the active platform is {:?}",
@@ -36,13 +50,22 @@ pub fn apply_mapping(
         )));
     }
     let target = resolve_target(ops, mapping.target)?;
-    match mapping.behavior {
-        MappingBehavior::Replace => ops.ensure_file_with_timestamp(&target, bytes, timestamp),
+    let merged;
+    let proposed = match mapping.behavior {
+        MappingBehavior::Replace => bytes,
         MappingBehavior::ManagedSection { start, end } => {
-            let merged = merge_managed_section(&target, bytes, start, end)?;
-            ops.ensure_file_with_timestamp(&target, &merged, timestamp)
+            merged = merge_managed_section(&target, bytes, start, end)?;
+            &merged
+        }
+    };
+    if let Some(review) = review {
+        let sensitive = mapping.target == Target::Home(".gitconfig");
+        if review.approve(&target, proposed, sensitive)? != ReviewDecision::Approve {
+            return Ok(None);
         }
     }
+    ops.ensure_file_with_timestamp(&target, proposed, timestamp)
+        .map(Some)
 }
 
 fn merge_managed_section(
@@ -152,6 +175,16 @@ pub fn apply_module_mappings(
     available_modules: &[String],
     timestamp: &dyn TimestampProvider,
 ) -> Result<Vec<FileApplyResult>> {
+    apply_reviewed_module_mappings(ops, module, available_modules, timestamp, None)
+}
+
+pub(crate) fn apply_reviewed_module_mappings(
+    ops: &dyn PlatformOps,
+    module: &ModuleSpec,
+    available_modules: &[String],
+    timestamp: &dyn TimestampProvider,
+    review: Option<&FileReview<'_>>,
+) -> Result<Vec<FileApplyResult>> {
     let mut backups = Vec::new();
     for mapping in module.mappings {
         if !mapping_supported(ops, mapping)
@@ -162,7 +195,11 @@ pub fn apply_module_mappings(
         {
             continue;
         }
-        backups.push(apply_embedded_mapping(ops, mapping, timestamp)?);
+        if let Some(applied) =
+            apply_reviewed_mapping(ops, mapping, mapping.asset.bytes, timestamp, review)?
+        {
+            backups.push(applied);
+        }
     }
     Ok(backups)
 }

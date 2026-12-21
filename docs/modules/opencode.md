@@ -17,9 +17,12 @@ Provider credentials remain in protected files and are referenced with
 
 Provider setup is optional as a group, writes protected user-local credential
 files, leaves existing provider configuration unchanged when absent, and keeps
-secret values out of JSON configuration and diagnostics. Encrypted secret
-bundles are embedded beside the module definition. Their sources remain under
-`secrets/`; bundles are decrypted in memory and plaintext is never written.
+secret values out of JSON configuration and diagnostics.
+If a linked configuration or credential replacement is declined or marked as
+applied, the existing configuration and credential files are preserved as a group.
+Encrypted secret bundles are embedded beside the module definition. Their sources
+remain under `secrets/`; bundles are decrypted in memory and plaintext is never
+written.
 
 ## Theme Downloads
 

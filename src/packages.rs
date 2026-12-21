@@ -1,5 +1,10 @@
 use std::collections::BTreeMap;
 use std::env;
+use std::io::{self, IsTerminal, Write};
+#[cfg(unix)]
+use std::os::fd::AsFd;
+#[cfg(windows)]
+use std::os::windows::io::AsHandle;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
@@ -29,6 +34,12 @@ pub trait CommandRunner {
         env: &[(String, String)],
         stdin: Option<&[u8]>,
     ) -> Result<CommandOutput>;
+
+    fn run_interactive(&self, program: &str, _args: &[String], _confirmation: &str) -> Result<i32> {
+        Err(InstallError::Setup(format!(
+            "{program} requires a terminal for interactive setup"
+        )))
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -37,6 +48,42 @@ pub struct SystemCommandRunner;
 impl CommandRunner for SystemCommandRunner {
     fn available(&self, program: &str) -> bool {
         find_in_path(program)
+    }
+
+    fn run_interactive(&self, program: &str, args: &[String], confirmation: &str) -> Result<i32> {
+        if !io::stdin().is_terminal() || !io::stdout().is_terminal() {
+            return Err(InstallError::Setup(format!(
+                "{program} requires a terminal for interactive setup"
+            )));
+        }
+        {
+            let mut stdout = io::stdout().lock();
+            writeln!(stdout, "{confirmation} [y/N]").map_err(InstallError::Io)?;
+            stdout.flush().map_err(InstallError::Io)?;
+        }
+        let mut answer = String::new();
+        io::stdin()
+            .read_line(&mut answer)
+            .map_err(InstallError::Io)?;
+        if !matches!(answer.trim().to_ascii_lowercase().as_str(), "y" | "yes") {
+            return Err(InstallError::Setup(
+                "interactive login was not confirmed".into(),
+            ));
+        }
+        let mut command = Command::new(program);
+        command.args(args);
+        if !io::stderr().is_terminal() {
+            // Some commands write their interactive prompts to stderr.
+            #[cfg(unix)]
+            let terminal = io::stdout().as_fd().try_clone_to_owned();
+            #[cfg(windows)]
+            let terminal = io::stdout().as_handle().try_clone_to_owned();
+            command.stderr(Stdio::from(terminal.map_err(InstallError::Io)?));
+        }
+        let status = command
+            .status()
+            .map_err(|error| InstallError::Setup(format!("could not run {program}: {error}")))?;
+        Ok(status.code().unwrap_or(1))
     }
 
     fn run(

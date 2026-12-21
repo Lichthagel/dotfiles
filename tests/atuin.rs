@@ -59,6 +59,7 @@ fn logged_in_atuin_skips_secret_login() {
         runner: &runner,
         http: &http,
         secrets: None,
+        file_review: None,
     };
 
     setup_atuin(&context).unwrap();
@@ -82,6 +83,7 @@ fn repeated_atuin_setup_logs_in_once_then_skips_without_secrets() {
         runner: &runner,
         http: &http,
         secrets: Some(&secrets),
+        file_review: None,
     };
     setup_atuin(&context).unwrap();
 
@@ -91,6 +93,7 @@ fn repeated_atuin_setup_logs_in_once_then_skips_without_secrets() {
         runner: &runner,
         http: &http,
         secrets: None,
+        file_review: None,
     };
     setup_atuin(&logged_in_context).unwrap();
 
@@ -125,7 +128,8 @@ fn failed_atuin_login_returns_setup_error_without_secret_output() {
     .unwrap();
 
     let error = login_atuin(&runner, &secrets, None).unwrap_err();
-    assert!(matches!(error, InstallError::Setup(ref message) if message == "Atuin login failed"));
+    assert!(matches!(error, InstallError::Setup(ref message)
+        if message.starts_with("Atuin login failed.") && message.contains("`atuin login`")));
     assert!(!error.to_string().contains("password"));
     assert!(!error.to_string().contains("encryption-key"));
     assert!(!runner.calls()[0]

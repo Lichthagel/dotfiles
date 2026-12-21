@@ -1,5 +1,6 @@
 use super::{CROSS_PLATFORM, NO_REQUIREMENTS};
 use crate::error::{InstallError, Result};
+use crate::file_review::{existing_file, validate_snapshot, ReviewDecision};
 use crate::model::{EmbeddedSecretBundle, PackageManager, Platform};
 use crate::platform::PlatformOps;
 use crate::registry::{ModuleSpec, Package, PackageSource};
@@ -105,14 +106,6 @@ pub fn configure_opencode(context: &SetupContext<'_>) -> Result<()> {
     let stage_dir = tempfile::tempdir_in(&config_dir).map_err(|error| {
         InstallError::Setup(format!("create OpenCode staging directory: {error}"))
     })?;
-    let staged_config = stage_dir.path().join(config_filename(context.platform));
-    fs::write(&staged_config, &config_bytes)?;
-    JsoncDocument::parse(
-        std::str::from_utf8(&fs::read(&staged_config)?).map_err(|error| {
-            InstallError::Setup(format!("staged OpenCode config is not UTF-8: {error}"))
-        })?,
-    )?;
-
     let mut staged_credentials = Vec::new();
     if configure_providers {
         let values = context
@@ -134,20 +127,47 @@ pub fn configure_opencode(context: &SetupContext<'_>) -> Result<()> {
 
     let staged_themes = stage_themes(stage_dir.path(), &themes)?;
 
-    context
-        .platform
-        .ensure_file(&config_file, &fs::read(&staged_config)?)?;
-    for (filename, bytes) in staged_credentials {
-        context
-            .platform
-            .ensure_private_file(&config_dir.join(filename), &bytes)?;
+    let mut approve_config = true;
+    if let Some(review) = context.file_review {
+        let mut snapshots = Vec::new();
+        let files = std::iter::once((config_file.clone(), config_bytes.as_slice())).chain(
+            staged_credentials
+                .iter()
+                .map(|(filename, bytes)| (config_dir.join(filename), bytes.as_slice())),
+        );
+        for (path, bytes) in files {
+            let snapshot = existing_file(&path)?;
+            if review.approve(&path, bytes, true)? != ReviewDecision::Approve {
+                approve_config = false;
+                break;
+            }
+            snapshots.push((path, snapshot));
+        }
+        if approve_config {
+            for (path, snapshot) in &snapshots {
+                validate_snapshot(path, snapshot)?;
+            }
+        }
+    }
+    // Keep the configuration and linked credentials together when skipping replacements.
+    if approve_config {
+        for (filename, bytes) in staged_credentials {
+            context
+                .platform
+                .ensure_private_file(&config_dir.join(filename), &bytes)?;
+        }
+        context.platform.ensure_file(&config_file, &config_bytes)?;
     }
     let themes_dir = config_dir.join("themes");
     fs::create_dir_all(&themes_dir)?;
     for (filename, bytes) in staged_themes {
-        context
-            .platform
-            .ensure_file(&themes_dir.join(filename), &bytes)?;
+        let target = themes_dir.join(filename);
+        if let Some(review) = context.file_review {
+            if review.approve(&target, &bytes, false)? != ReviewDecision::Approve {
+                continue;
+            }
+        }
+        context.platform.ensure_file(&target, &bytes)?;
     }
     Ok(())
 }

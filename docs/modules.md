@@ -18,8 +18,9 @@ configuration and setup live in [`src/modules/`](../src/modules/).
 | `opencode` | Linux, Windows | No | [OpenCode](modules/opencode.md) |
 | `mpv` | Linux, Windows | No | [mpv](modules/mpv.md) |
 
-Atuin setup decrypts its embedded credentials in memory and uses non-interactive
-login input; see [Atuin](modules/atuin.md) for secret handling details.
+Atuin setup uses its embedded credentials for automated login on Atuin 18.24
+and newer, and interactive login on older versions; see [Atuin](modules/atuin.md).
 
 See [Installation](installation.md) for module selection, package planning,
-shell integration requirements, and applied-module state.
+configuration diffs, replacement approval and marking changes as applied, shell
+integration requirements, and applied-module state.

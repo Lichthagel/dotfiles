@@ -403,6 +403,7 @@ fn replace_file_at_with_timestamp_internal(
             return Err(error);
         }
     };
+    let mut backup_copied = false;
     let backup = if existed {
         let backup = context
             .backup_root
@@ -415,10 +416,17 @@ fn replace_file_at_with_timestamp_internal(
             }
         }
         if let Err(error) = fs::rename(target, &backup) {
-            let _ = fs::remove_file(&stage_path);
-            return Err(error.into());
+            if error.kind() != io::ErrorKind::CrossesDevices {
+                let _ = fs::remove_file(&stage_path);
+                return Err(error.into());
+            }
+            if let Err(error) = copy_file_backup(target, &backup, protect) {
+                let _ = fs::remove_file(&stage_path);
+                return Err(error);
+            }
+            backup_copied = true;
         }
-        if let Some(protect) = protect {
+        if let Some(protect) = protect.filter(|_| !backup_copied) {
             if let Err(error) = protect(&backup) {
                 let _ = fs::remove_file(&stage_path);
                 if let Err(restore_error) = fs::rename(&backup, target) {
@@ -442,7 +450,10 @@ fn replace_file_at_with_timestamp_internal(
     if let Err(error) = replacement_result {
         let _ = fs::remove_file(&stage_path);
         if let Some(backup_path) = &backup {
-            if let Err(restore_error) = fs::rename(backup_path, target) {
+            if backup_copied {
+                // The original file is still in place after a failed replacement.
+                let _ = fs::remove_file(backup_path);
+            } else if let Err(restore_error) = fs::rename(backup_path, target) {
                 return Err(InstallError::Mapping(format!(
                     "replacement failed: {error}; restoring backup failed: {restore_error}"
                 )));
@@ -455,6 +466,28 @@ fn replace_file_at_with_timestamp_internal(
         target: target.to_path_buf(),
         backup,
     })
+}
+
+fn copy_file_backup(target: &Path, backup: &Path, protect: PrivateProtector<'_>) -> Result<()> {
+    let metadata = fs::symlink_metadata(target)?;
+    if !metadata.is_file() {
+        return Err(InstallError::Mapping(format!(
+            "cross-filesystem backup requires a regular file: {}",
+            target.display()
+        )));
+    }
+    let parent = backup.parent().expect("backup has a parent");
+    let mut staged = tempfile::NamedTempFile::new_in(parent)?;
+    if let Some(protect) = protect {
+        protect(staged.path())?;
+    }
+    io::copy(&mut fs::File::open(target)?, staged.as_file_mut())?;
+    if protect.is_none() {
+        staged.as_file().set_permissions(metadata.permissions())?;
+    }
+    staged.as_file().sync_all()?;
+    staged.persist(backup).map_err(|error| error.error)?;
+    Ok(())
 }
 
 #[cfg(unix)]

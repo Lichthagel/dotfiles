@@ -19,6 +19,7 @@ pub struct PackageSource {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum MappingBehavior {
     Replace,
+    CreateIfMissing,
     ManagedSection {
         start: &'static str,
         end: &'static str,
@@ -94,6 +95,7 @@ pub static MODULES: &[ModuleSpec] = &[
     crate::modules::atuin::SPEC,
     crate::modules::oh_my_posh::SPEC,
     crate::modules::opencode::SPEC,
+    crate::modules::mpv::SPEC,
 ];
 
 pub fn modules() -> &'static [ModuleSpec] {

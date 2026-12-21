@@ -64,6 +64,56 @@ fn failed_write_restores_the_previous_target() {
 }
 
 #[test]
+fn cross_filesystem_backup_preserves_original_until_replacement_succeeds() {
+    use dotfiles::platform::{replace_file_at, PathContext};
+    #[cfg(unix)]
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+
+    #[cfg(unix)]
+    let home = tempfile::tempdir().unwrap();
+    #[cfg(windows)]
+    let home = tempfile::tempdir_in(env!("CARGO_MANIFEST_DIR")).unwrap();
+    #[cfg(unix)]
+    let state = tempfile::tempdir_in("/dev/shm");
+    #[cfg(windows)]
+    let state = tempfile::tempdir();
+    let Ok(state) = state else {
+        return;
+    };
+    #[cfg(unix)]
+    if fs::metadata(home.path()).unwrap().dev() == fs::metadata(state.path()).unwrap().dev() {
+        return;
+    }
+    #[cfg(windows)]
+    if home.path().components().next() == state.path().components().next() {
+        return;
+    }
+    let context = PathContext::new(
+        home.path().to_path_buf(),
+        None,
+        state.path().join("backups"),
+    );
+    let target = home.path().join("mpv.conf");
+    fs::write(&target, b"old").unwrap();
+    #[cfg(unix)]
+    fs::set_permissions(&target, fs::Permissions::from_mode(0o640)).unwrap();
+
+    assert!(replace_file_at(&context, &target, b"new", true).is_err());
+    assert_eq!(fs::read(&target).unwrap(), b"old");
+    assert_eq!(count_files(&context.backup_root), 0);
+
+    let record = replace_file_at(&context, &target, b"new", false).unwrap();
+    let backup = record.backup.unwrap();
+    assert_eq!(fs::read(&target).unwrap(), b"new");
+    assert_eq!(fs::read(&backup).unwrap(), b"old");
+    #[cfg(unix)]
+    assert_eq!(
+        fs::metadata(backup).unwrap().permissions().mode() & 0o777,
+        0o640
+    );
+}
+
+#[test]
 fn existing_directory_is_backed_up_before_file_replacement() {
     let fixture = MappingFixture::new();
     let target = fixture.target(".gitconfig");

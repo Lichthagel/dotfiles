@@ -1,12 +1,13 @@
 use std::fs;
 use std::io::ErrorKind;
+use std::io::Write;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 
 use crate::error::{InstallError, Result};
 use crate::file_review::{FileReview, ReplacementReview, ReviewDecision};
 use crate::model::{Platform, Target};
-use crate::platform::{FileApplyResult, PlatformOps, TimestampProvider};
+use crate::platform::{FileApplyResult, FileChange, PlatformOps, TimestampProvider};
 use crate::registry::{MappingBehavior, MappingSpec, ModuleSpec};
 
 pub fn resolve_target(ops: &dyn PlatformOps, target: Target) -> Result<PathBuf> {
@@ -53,6 +54,7 @@ fn apply_reviewed_mapping(
     let merged;
     let proposed = match mapping.behavior {
         MappingBehavior::Replace => bytes,
+        MappingBehavior::CreateIfMissing => return create_if_missing(target, bytes).map(Some),
         MappingBehavior::ManagedSection { start, end } => {
             merged = merge_managed_section(&target, bytes, start, end)?;
             &merged
@@ -66,6 +68,33 @@ fn apply_reviewed_mapping(
     }
     ops.ensure_file_with_timestamp(&target, proposed, timestamp)
         .map(Some)
+}
+
+fn create_if_missing(target: PathBuf, bytes: &[u8]) -> Result<FileApplyResult> {
+    match fs::symlink_metadata(&target) {
+        Ok(_) => {
+            return Ok(FileApplyResult {
+                target,
+                change: FileChange::Unchanged,
+            })
+        }
+        Err(error) if error.kind() == ErrorKind::NotFound => {}
+        Err(error) => return Err(error.into()),
+    }
+
+    let parent = target.parent().ok_or_else(|| {
+        InstallError::Mapping(format!("target has no parent: {}", target.display()))
+    })?;
+    fs::create_dir_all(parent)?;
+    let mut staged = tempfile::NamedTempFile::new_in(parent)?;
+    staged.write_all(bytes)?;
+    staged.as_file().sync_all()?;
+    let change = match staged.persist_noclobber(&target) {
+        Ok(_) => FileChange::Content { backup: None },
+        Err(error) if error.error.kind() == ErrorKind::AlreadyExists => FileChange::Unchanged,
+        Err(error) => return Err(error.error.into()),
+    };
+    Ok(FileApplyResult { target, change })
 }
 
 fn merge_managed_section(

@@ -204,6 +204,57 @@ fn git_installs_before_mapping() {
 }
 
 #[test]
+fn mpv_installs_config_and_preserves_local_overrides() {
+    let runner = FakeRunner::available(["mpv"]);
+    let mut fixture = InstallFixture::new(Platform::Linux);
+    let config_home = fixture.target("custom-config");
+    let _config_home = support::ScopedXdgConfigHome::new(config_home.clone());
+    let mpv = config_home.join("mpv");
+
+    for (local_config, managed_config) in [
+        (
+            include_bytes!("../modules/mpv/local.conf.example").as_slice(),
+            None,
+        ),
+        (
+            b"volume=50\n".as_slice(),
+            Some(b"old mpv config".as_slice()),
+        ),
+    ] {
+        if let Some(managed_config) = managed_config {
+            fs::write(mpv.join("local.conf"), local_config).unwrap();
+            fs::write(mpv.join("mpv.conf"), managed_config).unwrap();
+        }
+        install(
+            InstallRequest::explicit(["mpv"], true, Platform::Linux),
+            test_context(&mut fixture, &runner),
+        )
+        .unwrap();
+
+        assert_eq!(fs::read(mpv.join("local.conf")).unwrap(), local_config);
+        assert_eq!(
+            fs::read(mpv.join("mpv.conf")).unwrap(),
+            include_bytes!("../modules/mpv/mpv.conf")
+        );
+        assert_eq!(
+            fs::read(mpv.join("scripts/uosc-availability.lua")).unwrap(),
+            include_bytes!("../modules/mpv/local-scripts/uosc-availability.lua")
+        );
+    }
+    assert_eq!(
+        fs::read(
+            fixture
+                .ops
+                .context()
+                .backup_root
+                .join("fixed-timestamp/custom-config/mpv/mpv.conf")
+        )
+        .unwrap(),
+        b"old mpv config"
+    );
+}
+
+#[test]
 fn credential_safe_review_distinguishes_declined_marked_and_approved_changes() {
     let runner = FakeRunner::available(["git"]);
     let fixture = InstallFixture::new(Platform::Linux);

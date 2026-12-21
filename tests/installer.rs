@@ -1409,6 +1409,29 @@ fn logged_in_atuin_skips_required_secret_decryption() {
 }
 
 #[test]
+fn legacy_atuin_logs_in_interactively_without_requesting_an_age_identity() {
+    let runner = FakeRunner::atuin_not_logged_in();
+    runner.add_available("git");
+    let mut fixture = InstallFixture::new(Platform::Linux);
+    install(
+        InstallRequest::explicit(["atuin", "git"], true, Platform::Linux),
+        test_context(&mut fixture, &runner),
+    )
+    .unwrap();
+
+    assert_eq!(fixture.terminal.secret_reads(), 0);
+    assert!(fixture.target(".gitconfig").exists());
+    let calls = runner.calls();
+    let login = calls
+        .iter()
+        .position(|call| call.args == ["login"])
+        .unwrap();
+    assert!(calls[login].env.is_empty());
+    assert!(calls[login].stdin.is_none());
+    assert_eq!(calls[login + 1].args, ["status"]);
+}
+
+#[test]
 fn atuin_status_failure_stops_before_mapping_or_state_recording() {
     let runner = FakeRunner::available(["atuin", "apt", "dpkg-query", "run0", "apt-get"])
         .failing_program("atuin");

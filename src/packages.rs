@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 use std::env;
-use std::io::{self, IsTerminal};
+use std::io::{self, IsTerminal, Write};
 #[cfg(unix)]
 use std::os::fd::AsFd;
 #[cfg(windows)]
@@ -35,7 +35,7 @@ pub trait CommandRunner {
         stdin: Option<&[u8]>,
     ) -> Result<CommandOutput>;
 
-    fn run_interactive(&self, program: &str, _args: &[String]) -> Result<i32> {
+    fn run_interactive(&self, program: &str, _args: &[String], _confirmation: &str) -> Result<i32> {
         Err(InstallError::Setup(format!(
             "{program} requires a terminal for interactive setup"
         )))
@@ -50,11 +50,25 @@ impl CommandRunner for SystemCommandRunner {
         find_in_path(program)
     }
 
-    fn run_interactive(&self, program: &str, args: &[String]) -> Result<i32> {
+    fn run_interactive(&self, program: &str, args: &[String], confirmation: &str) -> Result<i32> {
         if !io::stdin().is_terminal() || !io::stdout().is_terminal() {
             return Err(InstallError::Setup(format!(
                 "{program} requires a terminal for interactive setup"
             )));
+        }
+        {
+            let mut stdout = io::stdout().lock();
+            writeln!(stdout, "{confirmation} [y/N]").map_err(InstallError::Io)?;
+            stdout.flush().map_err(InstallError::Io)?;
+        }
+        let mut answer = String::new();
+        io::stdin()
+            .read_line(&mut answer)
+            .map_err(InstallError::Io)?;
+        if !matches!(answer.trim().to_ascii_lowercase().as_str(), "y" | "yes") {
+            return Err(InstallError::Setup(
+                "interactive login was not confirmed".into(),
+            ));
         }
         let mut command = Command::new(program);
         command.args(args);

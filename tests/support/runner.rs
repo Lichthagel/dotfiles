@@ -298,7 +298,12 @@ impl CommandRunner for FakeRunner {
         })
     }
 
-    fn run_interactive(&self, program: &str, args: &[String]) -> dotfiles::error::Result<i32> {
+    fn run_interactive(
+        &self,
+        program: &str,
+        args: &[String],
+        _confirmation: &str,
+    ) -> dotfiles::error::Result<i32> {
         let output = self.run(program, args, &[], None)?;
         if program == "atuin" && args == ["login"] && output.status == 0 {
             self.set_atuin_logged_in(true);

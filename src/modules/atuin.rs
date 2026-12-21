@@ -139,13 +139,14 @@ pub fn setup_atuin(context: &SetupContext<'_>) -> Result<()> {
     if let Some(secrets) = context.secrets {
         return login_atuin(context.runner, secrets, secrets.get("ATUIN_SYNC_ADDRESS"));
     }
-    println!(
-        "Older Atuin versions can display your sync encryption key as you enter it. \
-         Continue only in a private, unrecorded terminal, or press Ctrl+C to stop."
-    );
-    let status = context.runner.run_interactive("atuin", &["login".into()])
+    let confirmation = "Atuin will use its configured sync server, or the default server if none is set.\n\
+        This login does not use the sync address from the encrypted bundle.\n\
+        Older Atuin versions can echo your sync encryption key. Use a private, unrecorded terminal.\n\
+        Have you verified that Atuin is configured for the sync server you intend to use?";
+    let status = context.runner.run_interactive("atuin", &["login".into()], confirmation)
         .map_err(|error| InstallError::Setup(format!(
-            "Atuin interactive login could not run: {error}. Run `atuin login` in a terminal, then rerun setup."
+            "Atuin interactive login could not run: {error}. Verify your sync server configuration, \
+             then rerun setup or run `atuin login` in a terminal first."
         )))?;
     if status != 0 || !atuin_is_logged_in(context.runner)? {
         return Err(InstallError::Setup("Atuin interactive login failed".into()));

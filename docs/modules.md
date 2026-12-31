@@ -8,7 +8,7 @@ configuration and setup live in [`src/modules/`](../src/modules/).
 | --- | --- | --- | --- |
 | `git` | Linux, Windows | Yes | [Git](modules/git.md) |
 | `bash` | Linux | Yes | [Bash](modules/bash.md) |
-| `zsh` | Linux | Yes | [Zsh](modules/zsh.md) |
+| `zsh` | Linux | Yes | [Zsh profile and tab completion](modules/zsh.md) |
 | `powershell` | Windows | Yes | [PowerShell](modules/powershell.md) |
 | `mise` | Linux, Windows | Yes | [mise](modules/mise.md) |
 | `brew` | Linux | No | [Homebrew](modules/brew.md) |

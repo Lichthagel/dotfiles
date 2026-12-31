@@ -4,4 +4,13 @@ export EDITOR="${EDITOR:-vi}"
 for file in "$HOME/.config/zshrc.d/"*.zsh(N); do
     [[ -r "$file" ]] && source "$file"
 done
+
+zmodload zsh/complist
+zstyle ':completion:*' menu select
+zstyle ':completion:*' matcher-list 'm:{a-zA-Z}={A-Za-z}'
+
+if (( ! $+functions[compdef] )); then
+    autoload -Uz compinit
+    compinit
+fi
 # <<< dotfiles managed zsh section <<<

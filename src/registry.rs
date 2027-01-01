@@ -94,6 +94,7 @@ pub static MODULES: &[ModuleSpec] = &[
     crate::modules::scoop::SPEC,
     crate::modules::atuin::SPEC,
     crate::modules::eza::SPEC,
+    crate::modules::zoxide::SPEC,
     crate::modules::oh_my_posh::SPEC,
     crate::modules::opencode::SPEC,
     crate::modules::mpv::SPEC,

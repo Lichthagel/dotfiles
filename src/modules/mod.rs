@@ -9,6 +9,7 @@ pub mod oh_my_posh;
 pub mod opencode;
 pub mod powershell;
 pub mod scoop;
+pub mod zoxide;
 pub mod zsh;
 
 use crate::model::Platform;

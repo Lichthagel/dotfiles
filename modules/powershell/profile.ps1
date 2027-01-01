@@ -8,7 +8,6 @@ if (Test-Path -LiteralPath $profileDirectory) {
         ForEach-Object { . $_.FullName }
 }
 
-Invoke-Expression (& { (zoxide init powershell | Out-String) })
 Import-Module posh-git
 
 # Hide .exe extension in tab completion
@@ -81,20 +80,6 @@ kubectl completion powershell | Out-String | Invoke-Expression
 # kind completion powershell | Out-String | Invoke-Expression
 # minikube completion powershell | Out-String | Invoke-Expression
 msb completion powershell | Out-String | Invoke-Expression
-
-function zh {
-    param(
-        [string]$path = ''
-    )
-    z $PWD $path
-}
-# function zr {
-#     param(
-#         [string]$path = ''
-#     )
-#     $repo = git rev-parse --show-toplevel 2>$null
-#     z $repo $path
-# }
 
 function Update-Software {
     winget upgrade --all

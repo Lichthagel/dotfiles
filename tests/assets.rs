@@ -21,7 +21,7 @@ fn all_module_assets_are_embedded_with_their_definitions() {
             names.insert(mapping.asset.name);
         }
     }
-    assert_eq!(names.len(), 27);
+    assert_eq!(names.len(), 29);
 }
 
 #[test]

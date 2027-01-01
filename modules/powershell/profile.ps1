@@ -8,7 +8,6 @@ if (Test-Path -LiteralPath $profileDirectory) {
         ForEach-Object { . $_.FullName }
 }
 
-Invoke-Expression (& { (zoxide init powershell | Out-String) })
 Import-Module posh-git
 
 # Hide .exe extension in tab completion
@@ -113,20 +112,6 @@ function lt {
     )
     eza --tree $path
 }
-function zh {
-    param(
-        [string]$path = ''
-    )
-    z $PWD $path
-}
-# function zr {
-#     param(
-#         [string]$path = ''
-#     )
-#     $repo = git rev-parse --show-toplevel 2>$null
-#     z $repo $path
-# }
-
 function Update-Software {
     winget upgrade --all
     mise up --bump

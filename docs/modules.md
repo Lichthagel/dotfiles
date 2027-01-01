@@ -14,6 +14,7 @@ configuration and setup live in [`src/modules/`](../src/modules/).
 | `brew` | Linux | No | [Homebrew](modules/brew.md) |
 | `scoop` | Windows | No | [Scoop](modules/scoop.md) |
 | `atuin` | Linux, Windows | No | [Atuin](modules/atuin.md) |
+| `zoxide` | Linux, Windows | No | [zoxide](modules/zoxide.md) |
 | `oh-my-posh` | Linux, Windows | No | [Oh My Posh](modules/oh-my-posh.md) |
 | `opencode` | Linux, Windows | No | [OpenCode](modules/opencode.md) |
 | `mpv` | Linux, Windows | No | [mpv](modules/mpv.md) |

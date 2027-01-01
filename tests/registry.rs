@@ -15,6 +15,7 @@ fn registry_contains_only_supported_modules() {
             "brew",
             "scoop",
             "atuin",
+            "zoxide",
             "oh-my-posh",
             "opencode",
             "mpv",
@@ -91,7 +92,15 @@ fn default_selections_and_descriptions_match_current_modules() {
     for module in ["git", "bash", "zsh", "powershell", "mise"] {
         assert!(registry::find_module(module).unwrap().default_selected);
     }
-    for module in ["brew", "scoop", "atuin", "oh-my-posh", "opencode", "mpv"] {
+    for module in [
+        "brew",
+        "scoop",
+        "atuin",
+        "zoxide",
+        "oh-my-posh",
+        "opencode",
+        "mpv",
+    ] {
         assert!(!registry::find_module(module).unwrap().default_selected);
     }
     assert_eq!(

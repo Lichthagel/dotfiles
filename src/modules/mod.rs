@@ -1,6 +1,7 @@
 pub mod atuin;
 pub mod bash;
 pub mod brew;
+pub mod eza;
 pub mod git;
 pub mod mise;
 pub mod mpv;

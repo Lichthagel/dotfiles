@@ -78,7 +78,7 @@ impl ReplacementReview for FileReview<'_> {
                 .header("current", "proposed")
                 .to_string();
             for line in unified.split_terminator('\n') {
-                terminal.write_line(&terminal_text(line))?;
+                terminal.write_diff_line(&terminal_text(line))?;
             }
         } else {
             terminal.write_line("Diff unavailable for this file type or encoding.")?;

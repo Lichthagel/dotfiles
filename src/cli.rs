@@ -76,6 +76,9 @@ pub trait TerminalIo {
     }
     fn clear(&mut self) -> Result<()>;
     fn write_line(&mut self, line: &str) -> Result<()>;
+    fn write_diff_line(&mut self, line: &str) -> Result<()> {
+        self.write_line(line)
+    }
     fn write_menu_line(&mut self, line: &str, _style: MenuStyle) -> Result<()> {
         self.write_line(line)
     }
@@ -178,6 +181,21 @@ impl TerminalIo for CrosstermTerminal<'_> {
 
     fn write_line(&mut self, line: &str) -> Result<()> {
         write!(self.output, "{line}\r\n").map_err(InstallError::Io)?;
+        self.output.flush().map_err(InstallError::Io)
+    }
+
+    fn write_diff_line(&mut self, line: &str) -> Result<()> {
+        if !self.color_enabled {
+            return self.write_line(line);
+        }
+
+        let styled = match line.as_bytes().first() {
+            Some(b'+') => line.green(),
+            Some(b'-') => line.red(),
+            Some(b'@') => line.cyan(),
+            _ => return self.write_line(line),
+        };
+        write!(self.output, "{styled}\r\n").map_err(InstallError::Io)?;
         self.output.flush().map_err(InstallError::Io)
     }
 

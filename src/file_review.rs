@@ -9,10 +9,13 @@ use zeroize::Zeroizing;
 
 use crate::cli::{TerminalIo, TerminalKey};
 use crate::error::{InstallError, Result};
+use crate::platform::FileApplyResult;
 
 pub struct FileReview<'a> {
     terminal: RefCell<&'a mut dyn TerminalIo>,
     declined: Cell<bool>,
+    enabled: bool,
+    progress: &'a dyn Fn(FileProgress<'_>),
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -22,8 +25,24 @@ pub enum ReviewDecision {
     MarkApplied,
 }
 
+pub enum FileProgress<'a> {
+    Started(&'a Path),
+    Applied(&'a FileApplyResult),
+    Kept(&'a Path, ReviewDecision),
+}
+
 pub trait ReplacementReview {
     fn approve(&self, path: &Path, proposed: &[u8], sensitive: bool) -> Result<ReviewDecision>;
+
+    fn enabled(&self) -> bool {
+        true
+    }
+
+    fn checkpoint(&self) -> Result<()> {
+        Ok(())
+    }
+
+    fn file_progress(&self, _progress: FileProgress<'_>) {}
 }
 
 #[derive(PartialEq)]
@@ -36,9 +55,19 @@ pub(crate) enum ExistingFile {
 
 impl<'a> FileReview<'a> {
     pub fn new(terminal: &'a mut dyn TerminalIo) -> Self {
+        Self::for_install(terminal, true, &|_| {})
+    }
+
+    pub(crate) fn for_install(
+        terminal: &'a mut dyn TerminalIo,
+        enabled: bool,
+        progress: &'a dyn Fn(FileProgress<'_>),
+    ) -> Self {
         Self {
             terminal: RefCell::new(terminal),
             declined: Cell::new(false),
+            enabled,
+            progress,
         }
     }
 
@@ -48,7 +77,23 @@ impl<'a> FileReview<'a> {
 }
 
 impl ReplacementReview for FileReview<'_> {
+    fn enabled(&self) -> bool {
+        self.enabled
+    }
+
+    fn checkpoint(&self) -> Result<()> {
+        self.terminal.borrow().checkpoint()
+    }
+
+    fn file_progress(&self, progress: FileProgress<'_>) {
+        (self.progress)(progress);
+    }
+
     fn approve(&self, path: &Path, proposed: &[u8], sensitive: bool) -> Result<ReviewDecision> {
+        self.checkpoint()?;
+        if !self.enabled {
+            return Ok(ReviewDecision::Approve);
+        }
         let current = existing_file(path)?;
         if current == ExistingFile::Missing
             || matches!(&current, ExistingFile::Regular(bytes) if bytes.as_slice() == proposed)
@@ -65,23 +110,33 @@ impl ReplacementReview for FileReview<'_> {
         }
 
         let name = terminal_text(&path.to_string_lossy());
-        terminal.write_line(&format!("Existing configuration: {name}"))?;
-        if sensitive {
-            terminal.write_line("Diff hidden because this file can contain credentials.")?;
+        let diff = if sensitive {
+            vec!["Diff hidden because this file can contain credentials.".into()]
         } else if let Some((old, new)) = text_pair(&current, proposed) {
             let diff = TextDiff::configure()
                 .timeout(Duration::from_secs(1))
                 .diff_lines(old, new);
-            let unified = diff
-                .unified_diff()
-                .context_radius(0)
+            diff.unified_diff()
+                .context_radius(3)
                 .header("current", "proposed")
-                .to_string();
-            for line in unified.split_terminator('\n') {
-                terminal.write_diff_line(&terminal_text(line))?;
-            }
+                .to_string()
+                .lines()
+                .map(terminal_text)
+                .collect()
         } else {
-            terminal.write_line("Diff unavailable for this file type or encoding.")?;
+            vec!["Diff unavailable for this file type or encoding.".into()]
+        };
+        if let Some(decision) = terminal.review_replacement(&name, &diff)? {
+            match decision {
+                ReviewDecision::Approve => validate_snapshot(path, &current)?,
+                ReviewDecision::Decline => self.declined.set(true),
+                ReviewDecision::MarkApplied => {}
+            }
+            return Ok(decision);
+        }
+        terminal.write_line(&format!("Existing configuration: {name}"))?;
+        for line in diff {
+            terminal.write_diff_line(&line)?;
         }
 
         let _raw = terminal.enter_raw_mode()?;
@@ -131,7 +186,7 @@ pub(crate) fn existing_file(path: &Path) -> Result<ExistingFile> {
     }
 }
 
-fn terminal_text(text: &str) -> String {
+pub(crate) fn terminal_text(text: &str) -> String {
     let mut escaped = String::new();
     for character in text.chars() {
         if character.is_control() && character != '\t' {

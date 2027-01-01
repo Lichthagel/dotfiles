@@ -38,7 +38,9 @@ pub(crate) fn clone_repository(
     let output = context
         .runner
         .run("git", &args, &[], None)
-        .map_err(|error| provider_error(provider, "run git clone", error))?;
+        .map_err(|error| {
+            error.with_context(|error| provider_error(provider, "run git clone", error))
+        })?;
     if output.status != 0 {
         return Err(InstallError::Setup(format!(
             "{provider} git clone failed for {repository}"
@@ -76,10 +78,14 @@ pub(crate) fn ensure_git(context: &SetupContext<'_>) -> Result<()> {
     let adapter = PackageManagerAdapter::new(platform, manager);
     if !adapter.installed(context.runner, "git")? {
         adapter.install(context.runner, "git").map_err(|error| {
-            InstallError::Setup(format!("install git for provider bootstrap: {error}"))
+            error.with_context(|error| {
+                InstallError::Setup(format!("install git for provider bootstrap: {error}"))
+            })
         })?;
         context.runner.refresh().map_err(|error| {
-            InstallError::Setup(format!("refresh PATH after installing git: {error}"))
+            error.with_context(|error| {
+                InstallError::Setup(format!("refresh PATH after installing git: {error}"))
+            })
         })?;
     }
     if !context.runner.available("git") {
@@ -144,7 +150,9 @@ pub(crate) fn verify_manager(
     let output = context
         .runner
         .run(program, args, &[], None)
-        .map_err(|error| provider_error(provider, "verify manager", error))?;
+        .map_err(|error| {
+            error.with_context(|error| provider_error(provider, "verify manager", error))
+        })?;
     if output.status != 0 {
         return Err(InstallError::Setup(format!(
             "{provider} manager verification failed for {program}"

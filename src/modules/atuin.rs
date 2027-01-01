@@ -104,7 +104,11 @@ const REQUIRED_ATUIN_SECRETS: [&str; 3] = ["ATUIN_USERNAME", "ATUIN_PASSWORD", "
 pub fn atuin_is_logged_in(runner: &dyn CommandRunner) -> Result<bool> {
     let status = runner
         .run("atuin", &["status".into()], &[], None)
-        .map_err(|error| InstallError::Setup(format!("could not check Atuin status: {error}")))?;
+        .map_err(|error| {
+            error.with_context(|error| {
+                InstallError::Setup(format!("could not check Atuin status: {error}"))
+            })
+        })?;
     Ok(status.status == 0)
 }
 
@@ -144,10 +148,10 @@ pub fn setup_atuin(context: &SetupContext<'_>) -> Result<()> {
         Older Atuin versions can echo your sync encryption key. Use a private, unrecorded terminal.\n\
         Have you verified that Atuin is configured for the sync server you intend to use?";
     let status = context.runner.run_interactive("atuin", &["login".into()], confirmation)
-        .map_err(|error| InstallError::Setup(format!(
+        .map_err(|error| error.with_context(|error| InstallError::Setup(format!(
             "Atuin interactive login could not run: {error}. Verify your sync server configuration, \
              then rerun setup or run `atuin login` in a terminal first."
-        )))?;
+        ))))?;
     if status != 0 || !atuin_is_logged_in(context.runner)? {
         return Err(InstallError::Setup("Atuin interactive login failed".into()));
     }

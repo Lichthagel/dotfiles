@@ -1,6 +1,6 @@
 use super::{CROSS_PLATFORM, NO_REQUIREMENTS};
 use crate::error::{InstallError, Result};
-use crate::file_review::{existing_file, validate_snapshot, ReviewDecision};
+use crate::file_review::{existing_file, validate_snapshot, FileProgress, ReviewDecision};
 use crate::model::{EmbeddedSecretBundle, PackageManager, Platform};
 use crate::platform::PlatformOps;
 use crate::registry::{ModuleSpec, Package, PackageSource};
@@ -101,6 +101,7 @@ pub fn configure_opencode(context: &SetupContext<'_>) -> Result<()> {
     let raw_url =
         std::env::var("OPENCODE_THEME_RAW_URL").unwrap_or_else(|_| THEME_RAW_URL.to_owned());
     let themes = fetch_themes(context, &api_url, &raw_url)?;
+    context.checkpoint()?;
     fs::create_dir_all(&config_dir)?;
 
     let stage_dir = tempfile::tempdir_in(&config_dir).map_err(|error| {
@@ -127,8 +128,9 @@ pub fn configure_opencode(context: &SetupContext<'_>) -> Result<()> {
 
     let staged_themes = stage_themes(stage_dir.path(), &themes)?;
 
-    let mut approve_config = true;
-    if let Some(review) = context.file_review {
+    let review = context.file_review.filter(|review| review.enabled());
+    let mut kept = None;
+    if let Some(review) = review {
         let mut snapshots = Vec::new();
         let files = std::iter::once((config_file.clone(), config_bytes.as_slice())).chain(
             staged_credentials
@@ -137,37 +139,56 @@ pub fn configure_opencode(context: &SetupContext<'_>) -> Result<()> {
         );
         for (path, bytes) in files {
             let snapshot = existing_file(&path)?;
-            if review.approve(&path, bytes, true)? != ReviewDecision::Approve {
-                approve_config = false;
+            let decision = review.approve(&path, bytes, true)?;
+            if decision != ReviewDecision::Approve {
+                kept = Some((path, decision));
                 break;
             }
             snapshots.push((path, snapshot));
         }
-        if approve_config {
+        if kept.is_none() {
             for (path, snapshot) in &snapshots {
                 validate_snapshot(path, snapshot)?;
             }
         }
     }
     // Keep the configuration and linked credentials together when skipping replacements.
-    if approve_config {
-        for (filename, bytes) in staged_credentials {
-            context
-                .platform
-                .ensure_private_file(&config_dir.join(filename), &bytes)?;
+    if let Some((kept_path, decision)) = kept {
+        let paths = std::iter::once(config_file.clone()).chain(
+            staged_credentials
+                .iter()
+                .map(|(filename, _)| config_dir.join(filename)),
+        );
+        for path in paths {
+            let decision = if path == kept_path {
+                decision
+            } else {
+                ReviewDecision::Decline
+            };
+            context.file_progress(FileProgress::Kept(&path, decision));
         }
-        context.platform.ensure_file(&config_file, &config_bytes)?;
+    } else {
+        // Once started, finish the linked configuration and credentials together.
+        context.checkpoint()?;
+        for (filename, bytes) in staged_credentials {
+            context.apply_file(&config_dir.join(filename), &bytes, true)?;
+        }
+        context.apply_file(&config_file, &config_bytes, false)?;
     }
+    context.checkpoint()?;
     let themes_dir = config_dir.join("themes");
     fs::create_dir_all(&themes_dir)?;
     for (filename, bytes) in staged_themes {
         let target = themes_dir.join(filename);
-        if let Some(review) = context.file_review {
-            if review.approve(&target, &bytes, false)? != ReviewDecision::Approve {
+        context.checkpoint()?;
+        if let Some(review) = review {
+            let decision = review.approve(&target, &bytes, false)?;
+            if decision != ReviewDecision::Approve {
+                context.file_progress(FileProgress::Kept(&target, decision));
                 continue;
             }
         }
-        context.platform.ensure_file(&target, &bytes)?;
+        context.apply_file(&target, &bytes, false)?;
     }
     Ok(())
 }
@@ -425,6 +446,7 @@ fn set_provider_setting(
 }
 
 pub fn fetch_themes(context: &SetupContext<'_>, api_url: &str, raw_url: &str) -> Result<ThemeTree> {
+    context.checkpoint()?;
     let tree = context.http.get_json(api_url)?;
     let entries = tree
         .get("tree")
@@ -466,6 +488,7 @@ pub fn fetch_themes(context: &SetupContext<'_>, api_url: &str, raw_url: &str) ->
                 MAX_THEME_FILES
             )));
         }
+        context.checkpoint()?;
         let bytes = context.http.get_bytes(&url)?;
         if bytes.len() > MAX_THEME_FILE_BYTES {
             return Err(InstallError::Setup(format!(

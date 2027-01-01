@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 use std::env;
-use std::io::{self, IsTerminal, Write};
+use std::io::{self, IsTerminal, Read, Write};
 #[cfg(unix)]
 use std::os::fd::AsFd;
 #[cfg(windows)]
@@ -93,6 +93,28 @@ impl CommandRunner for SystemCommandRunner {
         environment: &[(String, String)],
         stdin: Option<&[u8]>,
     ) -> Result<CommandOutput> {
+        Self::run_captured(program, args, environment, stdin, None)
+    }
+}
+
+impl SystemCommandRunner {
+    pub(crate) fn run_for_tui(
+        program: &str,
+        args: &[String],
+        environment: &[(String, String)],
+        stdin: Option<&[u8]>,
+        attached: bool,
+    ) -> Result<CommandOutput> {
+        Self::run_captured(program, args, environment, stdin, Some(attached))
+    }
+
+    fn run_captured(
+        program: &str,
+        args: &[String],
+        environment: &[(String, String)],
+        stdin: Option<&[u8]>,
+        tui_attached: Option<bool>,
+    ) -> Result<CommandOutput> {
         #[cfg(windows)]
         let mut command = if program == "scoop" {
             let mut command = Command::new("cmd.exe");
@@ -110,17 +132,35 @@ impl CommandRunner for SystemCommandRunner {
             .stderr(Stdio::piped());
         if stdin.is_some() {
             command.stdin(Stdio::piped());
+        } else if tui_attached == Some(false) {
+            // While the TUI owns the terminal, only its event loop may read the keyboard.
+            command.stdin(Stdio::null());
         }
         let mut child = command.spawn().map_err(|error| {
             InstallError::Package(format!("could not start {program}: {error}"))
         })?;
         if let Some(input) = stdin {
             if let Some(mut pipe) = child.stdin.take() {
-                use std::io::Write;
                 pipe.write_all(input).map_err(|error| {
                     InstallError::Package(format!("could not send input to {program}: {error}"))
                 })?;
             }
+        }
+        if tui_attached == Some(true) {
+            return std::thread::scope(|scope| {
+                // Forward prompts immediately (including prompts without a trailing newline),
+                // retaining output for package errors and the run0-to-sudo fallback.
+                let stdout = child.stdout.take().expect("piped stdout");
+                let stderr = child.stderr.take().expect("piped stderr");
+                let out = scope.spawn(|| forward_output(stdout, io::stdout()));
+                let err = scope.spawn(|| forward_output(stderr, io::stderr()));
+                let status = child.wait()?;
+                Ok(CommandOutput {
+                    status: status.code().unwrap_or(1),
+                    stdout: out.join().expect("stdout forwarding thread")?,
+                    stderr: err.join().expect("stderr forwarding thread")?,
+                })
+            });
         }
         let output = child.wait_with_output().map_err(|error| {
             InstallError::Package(format!("could not wait for {program}: {error}"))
@@ -130,6 +170,21 @@ impl CommandRunner for SystemCommandRunner {
             stdout: output.stdout,
             stderr: output.stderr,
         })
+    }
+}
+
+fn forward_output(mut input: impl Read, mut terminal: impl Write) -> io::Result<Vec<u8>> {
+    let mut output = Vec::new();
+    let mut buffer = [0; 4096];
+    loop {
+        let length = input.read(&mut buffer)?;
+        if length == 0 {
+            return Ok(output);
+        }
+        let chunk = &buffer[..length];
+        output.extend_from_slice(chunk);
+        // Keep draining if the display was disconnected so the child can exit normally.
+        let _ = terminal.write_all(chunk).and_then(|_| terminal.flush());
     }
 }
 
@@ -340,10 +395,12 @@ impl PackageManagerAdapter {
             .map(|argument| (*argument).to_owned())
             .collect::<Vec<_>>();
         let output = runner.run(privilege, &args, &[], None).map_err(|error| {
-            InstallError::Package(format!(
-                "{} {operation} could not run: {error}",
-                self.manager.label()
-            ))
+            error.with_context(|error| {
+                InstallError::Package(format!(
+                    "{} {operation} could not run: {error}",
+                    self.manager.label()
+                ))
+            })
         })?;
         if privilege == "run0"
             && output.status != 0
@@ -351,10 +408,12 @@ impl PackageManagerAdapter {
             && run0_transient_service_denied(&output)
         {
             return runner.run("sudo", &args, &[], None).map_err(|error| {
-                InstallError::Package(format!(
-                    "{} {operation} could not run: {error}",
-                    self.manager.label()
-                ))
+                error.with_context(|error| {
+                    InstallError::Package(format!(
+                        "{} {operation} could not run: {error}",
+                        self.manager.label()
+                    ))
+                })
             });
         }
         Ok(output)

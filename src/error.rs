@@ -48,6 +48,13 @@ impl InstallError {
         Self::Secret(message.into())
     }
 
+    pub(crate) fn with_context(self, wrap: impl FnOnce(Self) -> Self) -> Self {
+        match self {
+            Self::Cancelled => self,
+            error => wrap(error),
+        }
+    }
+
     pub const fn exit_category(&self) -> ExitCategory {
         match self {
             Self::Usage(_) => ExitCategory::Usage,

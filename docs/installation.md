@@ -17,6 +17,25 @@ plan, installation order, and configuration replacements without prompting.
 Unattended setup still requires explicit module selection. Use `--list`
 to list modules supported by the current binary.
 
+In a terminal, `dotfiles` opens directly to module selection. Use `/` to filter,
+Space to toggle a module, and `d` to restore the defaults. During package
+selection, installed packages remain visible and cannot be toggled. Press `b`
+to go back before confirming the installation plan.
+
+The installation view shows each module's status and the steps being applied.
+Use Up/Down to inspect a module, End to follow the active module, and Tab to
+switch between steps and the live activity log. In the log, press `v` to
+include detailed command output. Press `q` to request cancellation
+after the current operation. An interactive command such as `sudo` temporarily
+takes over the terminal. The TUI resumes when the command exits. Age identity
+entry stays masked in the TUI; an identity that unlocks a bundle can be reused
+in memory during the session.
+
+When a module fails, installation continues with independent modules. The
+summary shows the outcome of each module's package, setup, and file steps,
+including any changes made before a failure. Press `r` to retry failures and
+skipped dependents without rerunning completed modules.
+
 Each module declares packages as a `Package` with a stable `id`, an optional
 `command`, and nested `PackageSource` alternatives (`manager` and package `name`).
 The ID groups sources into one installation requirement and labels package
@@ -61,9 +80,9 @@ Bash, Zsh, and PowerShell profile mappings replace only the section between
 their border comments. If a profile has no managed section, the installer
 appends one while preserving existing contents; malformed or unmatched borders
 stop the update without changing the file. Before changing an existing file,
-the installer displays a unified diff and asks `Replace this file? [y/N/m]`.
-Press `y` to approve, Enter or `n` to keep the file and decline the change,
-or `m` to keep the file and count the change as applied.
+the installer displays a unified diff. Choose `Replace` (`y`), `Skip`
+(the default), or `Keep as applied` (`m`) to keep the file and count the change
+as applied.
 For files that can contain credentials, including Git configuration and the
 main OpenCode config, the installer shows the path and hides the diff.
 Declining or marking an OpenCode provider file as applied skips replacement
@@ -82,8 +101,8 @@ ID in a local JSON file. A newly selected module with any declined changes is
 not recorded as applied. Changes explicitly marked as applied count toward
 completion without replacing or backing up the files. Completed modules remain
 recorded if a later module fails. The interactive checklist labels these modules
-as `previously applied`, but that status does not change default selections or prevent explicitly
-selected modules from running again. Discovering or using a manager does not
+as `Installed` and leaves them unchecked by default. You can still select them
+to run again. Discovering or using a manager does not
 mark its provider module as previously applied: only successful module setup
 and mappings do that. Previously applied modules also satisfy mapping
 requirements for selected modules, such as mise's shell activation, without

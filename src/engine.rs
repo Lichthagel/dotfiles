@@ -2,7 +2,7 @@ use crate::cli::{
     confirm_installation_order, select_packages, InstallRequest, PackageSelection, TerminalIo,
 };
 use crate::error::{InstallError, Result};
-use crate::file_review::{FileReview, ReplacementReview};
+use crate::file_review::{FileProgress, FileReview, ReplacementReview, ReviewDecision};
 use crate::mappings::apply_reviewed_module_mappings;
 use crate::model::Platform;
 use crate::packages::{
@@ -35,16 +35,17 @@ enum VisitState {
     Visited,
 }
 
-struct Resolver<'a> {
+struct Resolver<'a, 'state> {
     platform: Platform,
     modules: &'a [ModuleSpec],
     selected: BTreeSet<String>,
     states: BTreeMap<String, VisitState>,
     stack: Vec<String>,
     ordered: Vec<&'a ModuleSpec>,
+    applied: Option<&'state crate::state::ModuleState>,
 }
 
-impl<'a> Resolver<'a> {
+impl<'a> Resolver<'a, '_> {
     fn new(platform: Platform, modules: &'a [ModuleSpec], selected: &[String]) -> Self {
         Self {
             platform,
@@ -53,6 +54,7 @@ impl<'a> Resolver<'a> {
             states: BTreeMap::new(),
             stack: Vec::new(),
             ordered: Vec::new(),
+            applied: None,
         }
     }
 
@@ -96,7 +98,10 @@ impl<'a> Resolver<'a> {
                     "unknown module dependency: {dependency}"
                 )));
             }
-            if !self.selected.iter().any(|selected| selected == dependency) {
+            if !self.selected.contains(dependency) {
+                if self.applied.is_some_and(|state| state.contains(dependency)) {
+                    continue;
+                }
                 return Err(InstallError::Usage(format!(
                     "module {} requires module {dependency}; explicitly select it in the module checklist or with --modules",
                     module.id
@@ -128,6 +133,21 @@ pub fn resolve_modules_from_registry<'a>(
 ) -> Result<Vec<&'a ModuleSpec>> {
     crate::cli::validate_modules_against(selected, platform, modules)?;
     let mut resolver = Resolver::new(platform, modules, selected);
+    for id in selected {
+        resolver.resolve(id)?;
+    }
+    Ok(resolver.ordered)
+}
+
+pub(crate) fn resolve_interactive_modules(
+    selected: &[String],
+    platform: Platform,
+    state: &crate::state::ModuleState,
+) -> Result<Vec<&'static ModuleSpec>> {
+    let modules = registry::modules();
+    crate::cli::validate_modules_against(selected, platform, modules)?;
+    let mut resolver = Resolver::new(platform, modules, selected);
+    resolver.applied = Some(state);
     for id in selected {
         resolver.resolve(id)?;
     }
@@ -209,7 +229,7 @@ pub fn install(request: InstallRequest, context: InstallContext<'_>) -> Result<I
 
 pub fn install_with_registry(
     request: InstallRequest,
-    context: InstallContext<'_>,
+    mut context: InstallContext<'_>,
     modules: &[ModuleSpec],
 ) -> Result<InstallOutcome> {
     if request.modules.is_empty() {
@@ -251,12 +271,7 @@ pub fn install_with_registry(
     if !request.yes {
         confirm_installation_order(&order, context.terminal)?;
     }
-    // Applied modules satisfy mapping gates without joining the installation plan.
-    let mut mapping_modules = modules
-        .iter()
-        .filter(|module| module.supports(request.platform) && state.contains(module.id))
-        .map(|module| module.id.to_owned())
-        .collect::<Vec<_>>();
+    let mut mapping_modules = applied_modules(modules, request.platform, &state);
     let deferred_packages = package_plan
         .actions()
         .iter()
@@ -276,141 +291,270 @@ pub fn install_with_registry(
             if !handled_packages.insert(&action.package_id) {
                 continue;
             }
-            if action.selected {
-                let command_available =
-                    resolved
-                        .iter()
-                        .flat_map(|module| module.packages)
-                        .any(|package| {
-                            package.id == action.package_id
-                                && package
-                                    .command
-                                    .is_some_and(|command| context.runner.available(command))
-                        });
-                if command_available {
-                    continue;
-                }
-                let adapter = PackageManagerAdapter::new(request.platform, action.manager);
-                if !adapter.available(context.runner) {
-                    return Err(InstallError::Package(format!(
-                        "{} package {}: selected manager {} is still unavailable after its provider module runs",
-                        action.module, action.package_id, action.manager.label()
-                    )));
-                }
-                // Managers installed by an earlier module could not be queried during planning.
-                if deferred_packages.contains(action.package_id.as_str())
-                    && adapter.installed(context.runner, &action.package_name)?
-                {
-                    continue;
-                }
-                install_package(context.runner, request.platform, action).map_err(|error| {
-                    InstallError::Package(format!(
-                        "{} package {}: {error}",
-                        action.module, action.package_id
-                    ))
-                })?;
-                context.runner.refresh().map_err(|error| {
-                    InstallError::Package(format!(
-                        "{} package {}: command lookup refresh failed: {error}",
-                        action.module, action.package_id
-                    ))
-                })?;
-            } else {
-                context.terminal.write_line(&format!(
-                    "Skipped package {} for module {}; dotfiles were still installed.",
-                    action.package_id, action.module
-                ))?;
-            }
+            apply_package(
+                action,
+                &resolved,
+                request.platform,
+                deferred_packages.contains(action.package_id.as_str()),
+                context.runner,
+                context.terminal,
+            )?;
         }
 
-        let probe_context = SetupProbeContext {
-            platform: context.platform,
-            runner: context.runner,
-        };
-        let requested_secret_mode = module
-            .secret_request
-            .map(|request| request(&probe_context))
-            .transpose()?
-            .flatten();
-        let secret_scope = match (module.secret_bundle, requested_secret_mode) {
-            (Some(bundle), Some(mode)) => {
-                let mut prompt = (mode == SecretMode::Optional
-                    || context.terminal.is_interactive())
-                .then(|| TerminalIdentityPrompt::new(context.terminal));
-                decrypt_embedded(
-                    bundle,
-                    mode,
-                    prompt
-                        .as_mut()
-                        .map(|prompt| prompt as &mut dyn crate::secrets::IdentityPrompt),
-                )?
-            }
-            _ => None,
-        };
-        let review = (!request.yes).then(|| FileReview::new(context.terminal));
-        let setup_context = SetupContext {
-            platform: context.platform,
-            runner: context.runner,
-            http: context.http,
-            secrets: secret_scope.as_ref().map(|scope| scope.values()),
-            file_review: review
-                .as_ref()
-                .map(|review| review as &dyn ReplacementReview),
-        };
-        if let Some(setup) = module.setup {
-            setup(&setup_context)
-                .map_err(|error| InstallError::Setup(format!("{}: {error}", module.id)))?;
-        }
-        let backups = apply_reviewed_module_mappings(
-            context.platform,
+        apply_module(
             module,
-            &mapping_modules,
-            context.timestamp,
-            review.as_ref(),
-        )
-        .map_err(|error| InstallError::Mapping(format!("{}: {error}", module.id)))?;
-        let declined = review.as_ref().is_some_and(FileReview::declined);
-        if !declined {
-            state.record(module.id).map_err(|error| {
-                InstallError::State(format!(
-                    "could not record completed module {}: {error}",
-                    module.id
-                ))
-            })?;
-            if !mapping_modules.iter().any(|id| id == module.id) {
-                mapping_modules.push(module.id.to_owned());
-            }
-        }
-        for applied in backups {
-            match applied.change {
-                FileChange::Content { backup } => {
-                    if let Some(path) = backup {
-                        context.terminal.write_line(&format!(
-                            "backed up: {} -> {}",
-                            applied.target.display(),
-                            path.display()
-                        ))?;
-                    }
-                    context
-                        .terminal
-                        .write_line(&format!("installed: {}", applied.target.display()))?;
-                }
-                FileChange::Unchanged => context
-                    .terminal
-                    .write_line(&format!("unchanged: {}", applied.target.display()))?,
-                FileChange::Permissions => context
-                    .terminal
-                    .write_line(&format!("secured: {}", applied.target.display()))?,
-            }
-        }
-        let status = if declined {
-            "partially applied module"
-        } else {
-            "completed module"
-        };
-        context
-            .terminal
-            .write_line(&format!("{status}: {}", module.id))?;
+            &mut context,
+            &mut state,
+            &mut mapping_modules,
+            ModuleOptions {
+                yes: request.yes,
+                ..ModuleOptions::default()
+            },
+        )?;
     }
     Ok(InstallOutcome::Completed)
+}
+
+pub(crate) fn applied_modules(
+    modules: &[ModuleSpec],
+    platform: Platform,
+    state: &crate::state::StateStore,
+) -> Vec<String> {
+    // Applied modules satisfy mapping gates without joining the installation plan.
+    modules
+        .iter()
+        .filter(|module| module.supports(platform) && state.contains(module.id))
+        .map(|module| module.id.to_owned())
+        .collect()
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum StepStatus {
+    Running,
+    Applied,
+    Completed,
+    Unchanged,
+    Skipped,
+    Failed,
+    Cancelled,
+}
+
+pub(crate) fn apply_package(
+    action: &crate::packages::PackageAction,
+    resolved: &[&ModuleSpec],
+    platform: Platform,
+    deferred: bool,
+    runner: &dyn CommandRunner,
+    terminal: &mut dyn TerminalIo,
+) -> Result<StepStatus> {
+    if action.selected {
+        let command_available = resolved
+            .iter()
+            .flat_map(|module| module.packages)
+            .any(|package| {
+                package.id == action.package_id
+                    && package
+                        .command
+                        .is_some_and(|command| runner.available(command))
+            });
+        if command_available {
+            return Ok(StepStatus::Unchanged);
+        }
+        let adapter = PackageManagerAdapter::new(platform, action.manager);
+        if !adapter.available(runner) {
+            return Err(InstallError::Package(format!(
+                "{} package {}: selected manager {} is still unavailable after its provider module runs",
+                action.module, action.package_id, action.manager.label()
+            )));
+        }
+        // Managers installed by an earlier module could not be queried during planning.
+        if deferred && adapter.installed(runner, &action.package_name)? {
+            return Ok(StepStatus::Unchanged);
+        }
+        install_package(runner, platform, action).map_err(|error| {
+            error.with_context(|error| {
+                InstallError::Package(format!(
+                    "{} package {}: {error}",
+                    action.module, action.package_id
+                ))
+            })
+        })?;
+        runner.refresh().map_err(|error| {
+            error.with_context(|error| {
+                InstallError::Package(format!(
+                    "{} package {}: command lookup refresh failed: {error}",
+                    action.module, action.package_id
+                ))
+            })
+        })?;
+        Ok(StepStatus::Applied)
+    } else {
+        terminal.write_line(&format!(
+            "Skipped package {} for module {}; dotfiles were still installed.",
+            action.package_id, action.module
+        ))?;
+        Ok(StepStatus::Skipped)
+    }
+}
+
+pub(crate) type ReportStep<'a> = dyn Fn(String, StepStatus, Option<String>) + 'a;
+
+#[derive(Default)]
+pub(crate) struct ModuleOptions<'a> {
+    pub yes: bool,
+    pub identity: Option<&'a mut crate::secrets::IdentitySession>,
+    pub report: Option<&'a ReportStep<'a>>,
+    pub pending_mappings: bool,
+}
+
+pub(crate) fn apply_module(
+    module: &ModuleSpec,
+    context: &mut InstallContext<'_>,
+    state: &mut crate::state::StateStore,
+    mapping_modules: &mut Vec<String>,
+    options: ModuleOptions<'_>,
+) -> Result<bool> {
+    context.terminal.checkpoint()?;
+    let ModuleOptions {
+        yes,
+        identity,
+        report,
+        pending_mappings,
+    } = options;
+    if let Some(report) =
+        report.filter(|_| module.setup.is_some() || module.secret_request.is_some())
+    {
+        report("Module setup".into(), StepStatus::Running, None);
+    }
+    let probe_context = SetupProbeContext {
+        platform: context.platform,
+        runner: context.runner,
+    };
+    let requested_secret_mode = module
+        .secret_request
+        .map(|request| request(&probe_context))
+        .transpose()?
+        .flatten();
+    let secret_scope = match (module.secret_bundle, requested_secret_mode) {
+        (Some(bundle), Some(mode)) => {
+            let mut prompt = (mode == SecretMode::Optional || context.terminal.is_interactive())
+                .then(|| TerminalIdentityPrompt::new(context.terminal));
+            let prompt = prompt
+                .as_mut()
+                .map(|prompt| prompt as &mut dyn crate::secrets::IdentityPrompt);
+            match (identity, prompt) {
+                (Some(identity), Some(prompt)) => identity.decrypt(bundle, mode, prompt)?,
+                (_, prompt) => decrypt_embedded(bundle, mode, prompt)?,
+            }
+        }
+        _ => None,
+    };
+    let file_progress = |update: FileProgress<'_>| {
+        if let Some(report) = report {
+            report_file_step(report, update);
+        }
+    };
+    let review = FileReview::for_install(context.terminal, !yes, &file_progress);
+    let setup_context = SetupContext {
+        platform: context.platform,
+        runner: context.runner,
+        http: context.http,
+        secrets: secret_scope.as_ref().map(|scope| scope.values()),
+        file_review: Some(&review),
+    };
+    if let Some(setup) = module.setup {
+        review.checkpoint()?;
+        setup(&setup_context).map_err(|error| {
+            error.with_context(|error| InstallError::Setup(format!("{}: {error}", module.id)))
+        })?;
+    }
+    if let Some(report) =
+        report.filter(|_| module.setup.is_some() || module.secret_request.is_some())
+    {
+        let status = if review.declined() {
+            StepStatus::Skipped
+        } else {
+            StepStatus::Completed
+        };
+        report("Module setup".into(), status, None);
+    }
+    let backups = apply_reviewed_module_mappings(
+        context.platform,
+        module,
+        mapping_modules,
+        context.timestamp,
+        Some(&review),
+    )
+    .map_err(|error| {
+        error.with_context(|error| InstallError::Mapping(format!("{}: {error}", module.id)))
+    })?;
+    let declined = review.declined();
+    if !declined && !pending_mappings {
+        state.record(module.id).map_err(|error| {
+            InstallError::State(format!(
+                "could not record completed module {}: {error}",
+                module.id
+            ))
+        })?;
+        if !mapping_modules.iter().any(|id| id == module.id) {
+            mapping_modules.push(module.id.to_owned());
+        }
+    }
+    for applied in backups {
+        match applied.change {
+            FileChange::Content { backup } => {
+                if let Some(path) = backup {
+                    context.terminal.write_line(&format!(
+                        "backed up: {} -> {}",
+                        applied.target.display(),
+                        path.display()
+                    ))?;
+                }
+                context
+                    .terminal
+                    .write_line(&format!("installed: {}", applied.target.display()))?;
+            }
+            FileChange::Unchanged => context
+                .terminal
+                .write_line(&format!("unchanged: {}", applied.target.display()))?,
+            FileChange::Permissions => context
+                .terminal
+                .write_line(&format!("secured: {}", applied.target.display()))?,
+        }
+    }
+    let status = if declined || pending_mappings {
+        "partially applied module"
+    } else {
+        "completed module"
+    };
+    context
+        .terminal
+        .write_line(&format!("{status}: {}", module.id))?;
+    Ok(!declined)
+}
+
+fn report_file_step(report: &ReportStep<'_>, update: FileProgress<'_>) {
+    let (path, status, detail) = match update {
+        FileProgress::Started(path) => (path, StepStatus::Running, None),
+        FileProgress::Applied(applied) => {
+            let (status, detail) = match &applied.change {
+                FileChange::Content { backup } => (
+                    StepStatus::Applied,
+                    backup
+                        .as_ref()
+                        .map(|path| format!("Backup: {}", path.display())),
+                ),
+                FileChange::Unchanged => (StepStatus::Unchanged, None),
+                FileChange::Permissions => {
+                    (StepStatus::Applied, Some("Permissions updated".into()))
+                }
+            };
+            (applied.target.as_path(), status, detail)
+        }
+        FileProgress::Kept(path, ReviewDecision::MarkApplied) => {
+            (path, StepStatus::Unchanged, Some("Kept as applied".into()))
+        }
+        FileProgress::Kept(path, _) => (path, StepStatus::Skipped, None),
+    };
+    report(format!("File {}", path.display()), status, detail);
 }

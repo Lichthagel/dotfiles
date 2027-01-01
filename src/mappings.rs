@@ -5,7 +5,7 @@ use std::ops::Range;
 use std::path::{Path, PathBuf};
 
 use crate::error::{InstallError, Result};
-use crate::file_review::{FileReview, ReplacementReview, ReviewDecision};
+use crate::file_review::{FileProgress, FileReview, ReplacementReview, ReviewDecision};
 use crate::model::{Platform, Target};
 use crate::platform::{FileApplyResult, FileChange, PlatformOps, TimestampProvider};
 use crate::registry::{MappingBehavior, MappingSpec, ModuleSpec};
@@ -51,23 +51,34 @@ fn apply_reviewed_mapping(
         )));
     }
     let target = resolve_target(ops, mapping.target)?;
-    let merged;
-    let proposed = match mapping.behavior {
-        MappingBehavior::Replace => bytes,
-        MappingBehavior::CreateIfMissing => return create_if_missing(target, bytes).map(Some),
-        MappingBehavior::ManagedSection { start, end } => {
+    if let Some(review) = review {
+        review.checkpoint()?;
+        review.file_progress(FileProgress::Started(&target));
+    }
+    let applied = if mapping.behavior == MappingBehavior::CreateIfMissing {
+        create_if_missing(target, bytes)?
+    } else {
+        let merged;
+        let proposed = if let MappingBehavior::ManagedSection { start, end } = mapping.behavior {
             merged = merge_managed_section(&target, bytes, start, end)?;
-            &merged
+            &merged[..]
+        } else {
+            bytes
+        };
+        if let Some(review) = review {
+            let sensitive = mapping.target == Target::Home(".gitconfig");
+            let decision = review.approve(&target, proposed, sensitive)?;
+            if decision != ReviewDecision::Approve {
+                review.file_progress(FileProgress::Kept(&target, decision));
+                return Ok(None);
+            }
         }
+        ops.ensure_file_with_timestamp(&target, proposed, timestamp)?
     };
     if let Some(review) = review {
-        let sensitive = mapping.target == Target::Home(".gitconfig");
-        if review.approve(&target, proposed, sensitive)? != ReviewDecision::Approve {
-            return Ok(None);
-        }
+        review.file_progress(FileProgress::Applied(&applied));
     }
-    ops.ensure_file_with_timestamp(&target, proposed, timestamp)
-        .map(Some)
+    Ok(Some(applied))
 }
 
 fn create_if_missing(target: PathBuf, bytes: &[u8]) -> Result<FileApplyResult> {

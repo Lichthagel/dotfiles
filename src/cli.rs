@@ -54,6 +54,16 @@ pub enum MenuStyle {
 
 pub trait TerminalIo {
     fn is_interactive(&self) -> bool;
+    fn checkpoint(&self) -> Result<()> {
+        Ok(())
+    }
+    fn review_replacement(
+        &mut self,
+        _path: &str,
+        _diff: &[String],
+    ) -> Result<Option<crate::file_review::ReviewDecision>> {
+        Ok(None)
+    }
     fn enter_raw_mode(&mut self) -> Result<RawModeGuard> {
         Ok(RawModeGuard::inactive())
     }

@@ -11,6 +11,7 @@ pub mod registry;
 pub mod secrets;
 pub mod setup;
 pub mod state;
+mod tui;
 
 use std::ffi::OsString;
 use std::io::Write;
@@ -60,6 +61,10 @@ where
     let runner = SystemCommandRunner;
     let http = CurlHttpClient::new();
     let timestamp = SystemTimestamp;
+
+    if terminal.is_interactive() && (interactive_modules || !cli.yes) {
+        return tui::run(platform_ops.as_ref(), explicit_modules.as_deref(), cli.yes);
+    }
 
     loop {
         let modules = match &explicit_modules {

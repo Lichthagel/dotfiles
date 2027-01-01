@@ -98,6 +98,8 @@ pub static MODULES: &[ModuleSpec] = &[
     crate::modules::oh_my_posh::SPEC,
     crate::modules::opencode::SPEC,
     crate::modules::mpv::SPEC,
+    crate::modules::ghostty::SPEC,
+    crate::modules::umbriel::SPEC,
 ];
 
 pub fn modules() -> &'static [ModuleSpec] {

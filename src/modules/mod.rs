@@ -2,6 +2,7 @@ pub mod atuin;
 pub mod bash;
 pub mod brew;
 pub mod eza;
+pub mod ghostty;
 pub mod git;
 pub mod mise;
 pub mod mpv;
@@ -9,6 +10,7 @@ pub mod oh_my_posh;
 pub mod opencode;
 pub mod powershell;
 pub mod scoop;
+pub mod umbriel;
 pub mod zoxide;
 pub mod zsh;
 

@@ -19,6 +19,8 @@ configuration and setup live in [`src/modules/`](../src/modules/).
 | `oh-my-posh` | Linux, Windows | No | [Oh My Posh](modules/oh-my-posh.md) |
 | `opencode` | Linux, Windows | No | [OpenCode](modules/opencode.md) |
 | `mpv` | Linux, Windows | No | [mpv](modules/mpv.md) |
+| `ghostty` | Linux | No | [Ghostty](modules/ghostty.md) |
+| `umbriel` | Linux | No | [Umbriel and Noctalia](modules/umbriel.md) |
 
 Atuin setup uses its embedded credentials for automated login on Atuin 18.24
 and newer, and interactive login on older versions; see [Atuin](modules/atuin.md).

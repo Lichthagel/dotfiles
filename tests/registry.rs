@@ -20,6 +20,8 @@ fn registry_contains_only_supported_modules() {
             "oh-my-posh",
             "opencode",
             "mpv",
+            "ghostty",
+            "umbriel",
         ]
     );
 }
@@ -102,6 +104,8 @@ fn default_selections_and_descriptions_match_current_modules() {
         "oh-my-posh",
         "opencode",
         "mpv",
+        "ghostty",
+        "umbriel",
     ] {
         assert!(!registry::find_module(module).unwrap().default_selected);
     }

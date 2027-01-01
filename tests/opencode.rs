@@ -1,15 +1,65 @@
 mod support;
 
+use std::cell::RefCell;
 use std::fs;
+use std::path::{Path, PathBuf};
 
 use dotfiles::cli::{TerminalIo, TerminalKey};
 use dotfiles::error::InstallError;
-use dotfiles::file_review::FileReview;
+use dotfiles::file_review::{FileProgress, FileReview, ReplacementReview, ReviewDecision};
 use dotfiles::model::Platform;
 use dotfiles::modules::opencode::{configure_opencode, SUPERPOWERS_PLUGIN};
 use dotfiles::setup::http::MAX_THEME_FILE_BYTES;
 use dotfiles::setup::SetupContext;
 use support::opencode::{config_path_is_private, OpenCodeFixture};
+
+#[test]
+fn setup_reports_applied_files_before_cancellation_between_themes() {
+    #[derive(Default)]
+    struct RecordingReview(RefCell<Vec<PathBuf>>);
+
+    impl ReplacementReview for RecordingReview {
+        fn approve(&self, _: &Path, _: &[u8], _: bool) -> dotfiles::error::Result<ReviewDecision> {
+            panic!("replacement prompts are disabled")
+        }
+
+        fn enabled(&self) -> bool {
+            false
+        }
+
+        fn checkpoint(&self) -> dotfiles::error::Result<()> {
+            if self
+                .0
+                .borrow()
+                .iter()
+                .any(|path| path.ends_with("catppuccin-frappe.json"))
+            {
+                return Err(InstallError::Cancelled);
+            }
+            Ok(())
+        }
+
+        fn file_progress(&self, progress: FileProgress<'_>) {
+            if let FileProgress::Applied(applied) = progress {
+                self.0.borrow_mut().push(applied.target.clone());
+            }
+        }
+    }
+
+    let fixture = OpenCodeFixture::with_jsonc_and_existing_plugin();
+    let _config_home = support::ScopedXdgConfigHome::new(fixture.config_dir().parent().unwrap());
+    let review = RecordingReview::default();
+    let result = configure_opencode(&SetupContext {
+        file_review: Some(&review),
+        ..fixture.context()
+    });
+    assert!(matches!(result, Err(InstallError::Cancelled)));
+    let paths = review.0.into_inner();
+    assert!(paths.contains(&fixture.config_file()));
+    assert!(paths.contains(&fixture.config_dir().join("openrouter-api-key")));
+    assert!(paths.contains(&fixture.themes_dir().join("catppuccin-frappe.json")));
+    assert!(!paths.contains(&fixture.themes_dir().join("catppuccin-mocha.json")));
+}
 
 #[test]
 fn skipping_or_marking_a_credential_preserves_linked_config_and_hides_secrets() {

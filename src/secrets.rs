@@ -57,6 +57,59 @@ pub trait IdentityPrompt {
     fn prompt_identity(&mut self) -> Result<Option<Zeroizing<String>>>;
 }
 
+#[derive(Default)]
+pub(crate) struct IdentitySession(Option<IdentitySource>);
+
+impl IdentitySession {
+    pub(crate) fn decrypt(
+        &mut self,
+        bundle: EmbeddedSecretBundle,
+        mode: SecretMode,
+        prompt: &mut dyn IdentityPrompt,
+    ) -> Result<Option<SecretScope>> {
+        if let Some(source) = &self.0 {
+            if let Ok(Some(scope)) = decrypt_bundle(bundle, bundle.bytes, source, mode) {
+                return Ok(Some(scope));
+            }
+        }
+
+        let source = IdentitySource::from_environment()?;
+        self.decrypt_with_source(bundle, mode, source, prompt)
+    }
+
+    fn decrypt_with_source(
+        &mut self,
+        bundle: EmbeddedSecretBundle,
+        mode: SecretMode,
+        source: IdentitySource,
+        prompt: &mut dyn IdentityPrompt,
+    ) -> Result<Option<SecretScope>> {
+        let configured_mode = match source {
+            IdentitySource::Default => mode,
+            _ => SecretMode::Required,
+        };
+        let configured = match decrypt_bundle(bundle, bundle.bytes, &source, configured_mode) {
+            Ok(Some(scope)) => {
+                self.0 = Some(source);
+                return Ok(Some(scope));
+            }
+            other => other,
+        };
+        let Some(source) = prompted_identity_source(&mut Some(prompt))? else {
+            return configured;
+        };
+        // A mistyped key may be interpreted as a path. Never expose prompt input in an error.
+        if let Ok(Some(scope)) = decrypt_bundle(bundle, bundle.bytes, &source, SecretMode::Required)
+        {
+            self.0 = Some(source);
+            return Ok(Some(scope));
+        }
+        configured.and(Err(InstallError::secret(
+            "the supplied age identity could not unlock this bundle",
+        )))
+    }
+}
+
 pub struct TerminalIdentityPrompt<'a> {
     terminal: &'a mut dyn TerminalIo,
 }
@@ -453,5 +506,32 @@ fn validate_name(name: &str) -> Result<()> {
         Ok(())
     } else {
         Err(InstallError::Secret(format!("invalid secret name: {name}")))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn skipping_optional_prompt_preserves_an_invalid_configured_identity_error() {
+        struct SkipPrompt;
+
+        impl IdentityPrompt for SkipPrompt {
+            fn prompt_identity(&mut self) -> Result<Option<Zeroizing<String>>> {
+                Ok(None)
+            }
+        }
+
+        let error = IdentitySession::default()
+            .decrypt_with_source(
+                EmbeddedSecretBundle::new("test", b""),
+                SecretMode::Optional,
+                IdentitySource::Direct(Zeroizing::new("not-an-identity".into())),
+                &mut SkipPrompt,
+            )
+            .unwrap_err();
+        assert!(error.to_string().contains("invalid age identity"));
+        assert!(!error.to_string().contains("not-an-identity"));
     }
 }

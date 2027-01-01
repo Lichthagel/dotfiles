@@ -57,17 +57,16 @@ cargo run -- --modules git,powershell --yes
 - `--list` lists modules supported by the current binary.
 - `--help` prints usage.
 
-Without `--modules`/`--apps`, the binary opens the interactive module checklist
-with the platform's defaults preselected. Review the checklist and press Enter
-to approve that selection; toggle modules with Space. Provider modules such as
+Without `--modules`/`--apps`, the binary opens a full-screen module checklist
+with the platform's defaults preselected, excluding previously applied modules.
+Toggle modules with Space and press Enter to continue. Provider modules such as
 `brew` and `scoop` start unchecked and are never added implicitly. Already
 available package managers can be used without selecting their provider module.
 Installing or configuring a missing manager requires selecting its module.
 The installer shows a diff and asks before replacing changed configuration
-files unless you pass `--yes`. Choose `m` to keep an existing file and mark
-its change as applied. The checklist marks previously applied modules
-using a local state file, but that status does not change defaults or
-prevent explicitly selected modules from running again. See
+files unless you pass `--yes`. Choose `Keep as applied` (`m`) to keep an existing
+file and mark its change as applied. Previously applied modules remain
+selectable. See
 [applied module state](docs/installation.md#applied-module-state) for paths and
 behavior.
 

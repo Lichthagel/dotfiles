@@ -82,37 +82,6 @@ kubectl completion powershell | Out-String | Invoke-Expression
 # minikube completion powershell | Out-String | Invoke-Expression
 msb completion powershell | Out-String | Invoke-Expression
 
-function l {
-    param(
-        [string]$path = $PWD
-    )
-    eza -alh $path
-}
-function la {
-    param(
-        [string]$path = $PWD
-    )
-    eza -a $path
-}
-function ll {
-    param(
-        [string]$path = $PWD
-    )
-    eza -l $path
-}
-function lla {
-    param(
-        [string]$path = $PWD
-    )
-    eza -la $path
-}
-Set-Alias -Name ls -Value "eza"
-function lt {
-    param(
-        [string]$path = $PWD
-    )
-    eza --tree $path
-}
 function zh {
     param(
         [string]$path = ''

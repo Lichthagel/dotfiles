@@ -37,6 +37,7 @@ files = ["outputs.toml", "noctalia.toml"]
 "Mod" = "spawn noctalia msg panel-toggle launcher"
 "Mod+Q" = { action = "window-close", repeat = false }
 "Mod+Ctrl+L" = { action = "spawn noctalia msg session lock", repeat = false }
+"Mod+Shift+L" = { action = "dpms-off", repeat = false }
 "Mod+Escape" = "session-quit"
 "Mod+Shift+Escape" = { action = "shortcuts-inhibit-toggle", allow_when_inhibited = true, repeat = false }
 
